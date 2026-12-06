@@ -2004,7 +2004,7 @@
     if (disBtn) disBtn.addEventListener("click", gistDisconnect);
     const pill = document.getElementById("syncPill");
     if (pill) pill.addEventListener("click", () => {
-      goTab("resources");
+      goTab("sync");
       const card = document.getElementById("gistSyncCard");
       if (card) card.scrollIntoView({ behavior: "smooth", block: "start" });
     });
