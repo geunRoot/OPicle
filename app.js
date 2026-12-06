@@ -2133,11 +2133,38 @@
     });
   }
 
+  function setupTabsScroll() {
+    const el = document.querySelector(".tabs");
+    if (!el) return;
+    let down = false, dragged = false, startX = 0, startScroll = 0;
+    el.addEventListener("pointerdown", (e) => {
+      if (e.pointerType === "touch") return;
+      down = true; dragged = false; startX = e.clientX; startScroll = el.scrollLeft;
+    });
+    window.addEventListener("pointermove", (e) => {
+      if (!down) return;
+      const dx = e.clientX - startX;
+      if (Math.abs(dx) > 5) dragged = true;
+      if (dragged) el.scrollLeft = startScroll - dx;
+    });
+    window.addEventListener("pointerup", () => { down = false; });
+    el.addEventListener("click", (e) => {
+      if (dragged) { e.preventDefault(); e.stopPropagation(); dragged = false; }
+    }, true);
+    el.addEventListener("wheel", (e) => {
+      if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+        el.scrollLeft += e.deltaY;
+        e.preventDefault();
+      }
+    }, { passive: false });
+  }
+
   document.addEventListener("click", clickHandler);
   document.addEventListener("change", changeHandler);
   document.addEventListener("input", inputHandler);
 
   setupStaticHandlers();
+  setupTabsScroll();
   initGistSync();
   buildQuestionFilters();
   applyTab();
