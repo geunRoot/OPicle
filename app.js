@@ -35,6 +35,7 @@
     mockReal: (mid) => `opic_mock_real_${mid}`,
     note: (id) => `opic_note_${id}`,
     qAn: (id) => `opic_q_an_${id}`,
+    freeMemo: "opic_free_memo",
     gistToken: "opic_gist_token",
     gistId: "opic_gist_id",
     lastLocal: "opic_last_local_update",
@@ -1213,8 +1214,17 @@
   }
 
   /* ───── init & events ───── */
+  function renderFreeMemo() {
+    const el = document.getElementById("freeMemoInput");
+    const cnt = document.getElementById("freeMemoCount");
+    const val = lsGet(K.freeMemo, "");
+    if (el && document.activeElement !== el) el.value = val;
+    if (cnt) cnt.textContent = val.length.toLocaleString("ko-KR") + "자";
+  }
+
   function renderAll() {
     renderHeader();
+    renderFreeMemo();
     renderStart();
     renderTodayCard();
     renderCalendar();
@@ -2002,6 +2012,39 @@
     if (pushBtn) pushBtn.addEventListener("click", () => gistPush(false));
     const disBtn = document.getElementById("gistDisconnect");
     if (disBtn) disBtn.addEventListener("click", gistDisconnect);
+
+    const fm = document.getElementById("freeMemoInput");
+    if (fm) {
+      const saveMemo = () => {
+        lsSet(K.freeMemo, fm.value);
+        const cnt = document.getElementById("freeMemoCount");
+        if (cnt) cnt.textContent = fm.value.length.toLocaleString("ko-KR") + "자";
+      };
+      fm.addEventListener("input", saveMemo);
+      fm.addEventListener("change", saveMemo);
+    }
+    const fmCopy = document.getElementById("btnFreeMemoCopy");
+    if (fmCopy) fmCopy.addEventListener("click", async () => {
+      const val = (document.getElementById("freeMemoInput") || {}).value || "";
+      const msg = document.getElementById("freeMemoMsg");
+      try {
+        await navigator.clipboard.writeText(val);
+        if (msg) msg.textContent = "복사되었습니다.";
+      } catch (_) {
+        if (msg) msg.textContent = "브라우저에서 직접 선택해 복사해 주세요.";
+      }
+      setTimeout(() => { if (msg) msg.textContent = ""; }, 2000);
+    });
+    const fmClear = document.getElementById("btnFreeMemoClear");
+    if (fmClear) fmClear.addEventListener("click", () => {
+      if (!lsGet(K.freeMemo, "")) return;
+      if (!window.confirm("메모 내용을 모두 비울까요?")) return;
+      lsSet(K.freeMemo, "");
+      const el = document.getElementById("freeMemoInput");
+      if (el) el.value = "";
+      renderFreeMemo();
+    });
+
     const pill = document.getElementById("syncPill");
     if (pill) pill.addEventListener("click", () => {
       goTab("sync");
