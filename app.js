@@ -1,0 +1,2161 @@
+(function () {
+  const D = window.OPIC_DATA;
+  const B = window.OPIC_BANK;
+  const QMAP = new Map();
+  B.questions.forEach((q) => QMAP.set(q.id, q));
+  const TMAP = {};
+  D.types.forEach((t) => { TMAP[t.id] = t; });
+  const TOPICMAP = {};
+  D.topics.forEach((t) => { TOPICMAP[t.id] = t; });
+  const MOCKMAP = {};
+  B.mockSets.forEach((m) => { MOCKMAP[m.id] = m; });
+
+  const K = {
+    taskDone: (id) => `opic_task_done_${id}`,
+    taskMin: (id) => `opic_task_min_${id}`,
+    taskMemo: (id) => `opic_task_memo_${id}`,
+    opt1225: "opic_opt_1225_min",
+    surveyDone: (id) => `opic_survey_done_${id}`,
+    surveyMemo: (id) => `opic_survey_memo_${id}`,
+    qDone: (id) => `opic_q_done_${id}`,
+    qMemo: (id) => `opic_q_memo_${id}`,
+    evalScore: (id) => `opic_eval_${id}`,
+    mockLog: (id) => `opic_mock_log_${id}`,
+    exam: (id) => `opic_exam_${id}`,
+    startCheck: (id) => `opic_start_${id}`,
+    examPrep: (id) => `opic_examprep_${id}`,
+    preCheck: (i) => `opic_examprep_pre_${i}`,
+    vDone: (id) => `opic_v_done_${id}`,
+    qStatus: (id) => `opic_q_status_${id}`,
+    qErr: (id) => `opic_q_err_${id}`,
+    qAttempt: (id) => `opic_q_attempt_${id}`,
+    qSec: (id) => `opic_q_sec_${id}`,
+    mockAn: (mid, qid) => `opic_mock_an_${mid}_${qid}`,
+    mockRun: (mid) => `opic_mock_run_${mid}`,
+    mockReal: (mid) => `opic_mock_real_${mid}`,
+    note: (id) => `opic_note_${id}`,
+    qAn: (id) => `opic_q_an_${id}`,
+    gistToken: "opic_gist_token",
+    gistId: "opic_gist_id",
+    lastLocal: "opic_last_local_update",
+    gistLastSync: "opic_gist_last_sync"
+  };
+
+  function esc(s) {
+    return String(s === null || s === undefined ? "" : s)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function todayKST() {
+    try {
+      return new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Asia/Seoul", year: "numeric", month: "2-digit", day: "2-digit"
+      }).format(new Date());
+    } catch (_) {
+      return "2026-12-05";
+    }
+  }
+
+  function calcDDay(target, today) {
+    const t = new Date(target + "T00:00:00+09:00").getTime();
+    const c = new Date(today + "T00:00:00+09:00").getTime();
+    const diff = Math.round((t - c) / 86400000);
+    if (diff < 0) return "경과";
+    if (diff === 0) return "D-Day";
+    return `D-${diff}`;
+  }
+
+  function lsGet(key, fallback) {
+    try {
+      const v = localStorage.getItem(key);
+      return v === null ? (fallback === undefined ? "" : fallback) : v;
+    } catch (_) {
+      return fallback === undefined ? "" : fallback;
+    }
+  }
+
+  function lsSet(key, val) {
+    try {
+      if (val === "" || val === null || val === undefined) localStorage.removeItem(key);
+      else localStorage.setItem(key, String(val));
+    } catch (_) { return; }
+    markLocalUpdate(key);
+  }
+
+  function lsJSON(key, fallback) {
+    try {
+      const v = localStorage.getItem(key);
+      if (!v) return fallback === undefined ? {} : fallback;
+      const parsed = JSON.parse(v);
+      return parsed === null || typeof parsed !== "object" ? (fallback === undefined ? {} : fallback) : parsed;
+    } catch (_) {
+      return fallback === undefined ? {} : fallback;
+    }
+  }
+
+  function lsSetJSON(key, obj) {
+    try { localStorage.setItem(key, JSON.stringify(obj)); } catch (_) { return; }
+    markLocalUpdate(key);
+  }
+
+  function pct(n, d) {
+    if (!d) return 0;
+    return Math.round((n / d) * 1000) / 10;
+  }
+
+  function pad(n) { return String(n).padStart(2, "0"); }
+
+  function fmtClock(sec) {
+    const s = Math.max(0, Math.floor(sec));
+    return `${pad(Math.floor(s / 60))}:${pad(s % 60)}`;
+  }
+
+  const today = todayKST();
+  const dates = D.days.map((d) => d.date);
+  let activeTab = sessionStorage.getItem("opic_ui_tab") || "start";
+  if (!document.getElementById(`panel_${activeTab}`)) activeTab = "start";
+  let selectedDate = sessionStorage.getItem("opic_ui_date") || (dates.includes(today) ? today : D.days[0].date);
+  if (!dates.includes(selectedDate)) selectedDate = D.days[0].date;
+
+  let qShown = 24;
+  let quickMode = "";
+  let seq = null;
+  let mock = null;
+  let mockTicker = null;
+  let lastMock = null;
+  let timerSec = 40 * 60;
+  let timerRunning = false;
+  let timerHandle = null;
+  let randomQId = null;
+
+  function getStatus(qid) {
+    const raw = parseInt(lsGet(K.qStatus(qid), "0"), 10);
+    if (!isNaN(raw) && raw >= 0 && raw <= 3) {
+      if (raw === 0 && lsGet(K.qDone(qid)) === "1") return 1;
+      return raw;
+    }
+    return lsGet(K.qDone(qid)) === "1" ? 1 : 0;
+  }
+
+  function getAttempts(qid) {
+    const a = lsJSON(K.qAttempt(qid), {});
+    return typeof a.n === "number" ? a.n : 0;
+  }
+
+  function getErrors(qid) {
+    const e = lsJSON(K.qErr(qid), []);
+    return Array.isArray(e) ? e : [];
+  }
+
+  function topicName(id) {
+    return TOPICMAP[id] ? TOPICMAP[id].name : id;
+  }
+
+  function typeName(id) {
+    return TMAP[id] ? `${id} ${TMAP[id].ko}` : id;
+  }
+
+  function typeBadges(q) {
+    let out = `<span class="pill accent">${esc(typeName(q.typeId))}</span>`;
+    (q.sec || []).forEach((s) => { out += `<span class="pill">+ ${esc(s)}</span>`; });
+    return out;
+  }
+
+  function metrics() {
+    let planDoneMin = 0;
+    let actualMin = 0;
+    let optionalMin = 0;
+    let requiredTotal = 0;
+    D.days.forEach((day) => {
+      day.tasks.forEach((t) => {
+        if (!t.optional) requiredTotal += 1;
+        if (t.optional) return;
+        if (lsGet(K.taskDone(t.id)) === "1") planDoneMin += t.min;
+        const m = parseInt(lsGet(K.taskMin(t.id), "0"), 10);
+        if (!isNaN(m) && m > 0) actualMin += m;
+      });
+    });
+    optionalMin = Math.min(180, Math.max(0, parseInt(lsGet(K.opt1225, "0"), 10) || 0));
+    actualMin += optionalMin;
+
+    const surveyDone = D.survey.filter((s) => lsGet(K.surveyDone(s.id)) === "1").length;
+    const typeSet = new Set();
+    B.questions.forEach((q) => { if (getStatus(q.id) > 0) typeSet.add(q.typeId); });
+    const comboTransfer = B.questions.filter((q) => q.src === "C" && getStatus(q.id) === 3).length;
+    const qDone = B.questions.filter((q) => lsGet(K.qDone(q.id)) === "1").length;
+
+    return {
+      planDoneMin, actualMin, optionalMin, surveyDone,
+      typeAttempted: typeSet.size,
+      comboTransfer,
+      qDone,
+      requiredTotal
+    };
+  }
+
+  function renderHeader() {
+    const m = metrics();
+    const el = (id) => document.getElementById(id);
+    el("dday1").textContent = calcDDay(D.meta.exam1Date, today);
+    el("dday2").textContent = calcDDay(D.meta.exam2Date, today);
+
+    const planPct = pct(m.planDoneMin, D.meta.baseTotalMin);
+    el("statPlan").textContent = `${planPct}%`;
+    el("statPlanSub").textContent = `${m.planDoneMin} / ${D.meta.baseTotalMin}분 (기본 35h)`;
+    el("planBar").style.width = `${Math.min(100, planPct)}%`;
+
+    el("statActual").textContent = `${m.actualMin}분`;
+    el("statActualSub").textContent = `약 ${(m.actualMin / 60).toFixed(1)}시간 (선택 +${m.optionalMin}분)`;
+
+    const svPct = pct(m.surveyDone, D.survey.length);
+    el("statSurvey").textContent = `${m.surveyDone} / ${D.survey.length}`;
+    el("statSurveySub").textContent = `주제 완료율 ${svPct}%`;
+    el("surveyBar").style.width = `${Math.min(100, svPct)}%`;
+
+    const typePct = pct(m.typeAttempted, D.meta.types);
+    el("statType").textContent = `${m.typeAttempted} / ${D.meta.types}`;
+    el("typeBar").style.width = `${Math.min(100, typePct)}%`;
+
+    const comboPct = pct(m.comboTransfer, D.meta.matrixCells);
+    el("statCombo").textContent = `${m.comboTransfer} / ${D.meta.matrixCells}`;
+    el("comboBar").style.width = `${Math.min(100, comboPct)}%`;
+
+    el("statQ").textContent = `${m.qDone} / ${D.meta.totalQ}`;
+  }
+
+  /* ───── Tabs ───── */
+  function goTab(tab) {
+    activeTab = tab;
+    sessionStorage.setItem("opic_ui_tab", tab);
+    applyTab();
+    const p = document.getElementById(`panel_${tab}`);
+    if (p) p.scrollIntoView({ behavior: "auto", block: "start" });
+  }
+
+  function applyTab() {
+    document.querySelectorAll(".tab-btn").forEach((b) => {
+      b.classList.toggle("active", b.dataset.tab === activeTab);
+    });
+    document.querySelectorAll(".panel").forEach((p) => {
+      p.classList.toggle("active", p.id === `panel_${activeTab}`);
+    });
+    const active = document.querySelector(".tab-btn.active");
+    if (active) active.scrollIntoView({ behavior: "auto", inline: "center", block: "nearest" });
+  }
+
+  /* ───── 시작 ───── */
+  function renderStart() {
+    const guide = document.getElementById("startGuideList");
+    guide.innerHTML = D.startGuide.map((g) => `
+      <div class="guide-item">
+        <div class="guide-num">${g.n}</div>
+        <div>
+          <p class="guide-text">${esc(g.text)}</p>
+          ${g.refs && g.refs.length ? `<div class="ref-list">${g.refs.map((r) => `<span class="pill mono">근거 ${esc(r)}</span>`).join("")}</div>` : ""}
+        </div>
+      </div>
+    `).join("");
+
+    const st = document.getElementById("structure15");
+    st.innerHTML = `<thead><tr><th>위치</th><th>영역</th><th>대표 질문 기능</th><th>실전 연습</th></tr></thead><tbody>` +
+      D.structure15.map((r) => `<tr><td class="mono">${esc(r.pos)}</td><td>${esc(r.area)}</td><td>${esc(r.fn)}</td><td>${esc(r.how)}</td></tr>`).join("") +
+      `</tbody>`;
+
+    const cl = document.getElementById("startCheckList");
+    cl.innerHTML = D.startChecks.map((c) => `
+      <label class="checkline big"><input type="checkbox" data-startcheck="${c.id}" ${lsGet(K.startCheck(c.id)) === "1" ? "checked" : ""}> ${esc(c.label)}</label>
+    `).join("");
+    updateStartCount();
+
+    document.getElementById("dailySteps").innerHTML = D.dailySteps.map((s) => `<li>${esc(s)}</li>`).join("");
+  }
+
+  function updateStartCount() {
+    const n = D.startChecks.filter((c) => lsGet(K.startCheck(c.id)) === "1").length;
+    const el = document.getElementById("startCheckCount");
+    if (el) el.textContent = `${n} / ${D.startChecks.length}`;
+  }
+
+  /* ───── 일정 ───── */
+  function renderTodayCard() {
+    const box = document.getElementById("todayCard");
+    const day = D.days.find((d) => d.date === today);
+    if (!day) {
+      const upcoming = D.days.find((d) => d.date > today) || D.days[D.days.length - 1];
+      box.innerHTML = `<div class="card-title"><span>오늘(${esc(today)})은 학습 기간 밖입니다</span><span class="pill">${esc(upcoming.label)}부터</span></div>
+        <p class="muted">가장 가까운 학습일은 ${esc(upcoming.label)}입니다.</p>
+        <button type="button" class="btn primary" data-go-date="${esc(upcoming.date)}">그날 학습 보기</button>`;
+      return;
+    }
+    const req = day.tasks.filter((t) => !t.optional);
+    const done = req.filter((t) => lsGet(K.taskDone(t.id)) === "1").length;
+    const actual = day.tasks.reduce((sum, t) => {
+      if (t.optional) return sum;
+      const v = parseInt(lsGet(K.taskMin(t.id), "0"), 10);
+      return sum + (isNaN(v) ? 0 : v);
+    }, 0);
+    box.innerHTML = `
+      <div class="card-title">
+        <span>오늘의 학습 · ${esc(day.label)}</span>
+        <span class="pill accent">${esc(day.phase)} · 계획 ${day.baseMin}분</span>
+      </div>
+      <h3 class="today-topic">${esc(day.topic)}</h3>
+      <p class="muted">${esc(day.focus || "")}</p>
+      <div class="today-stats">
+        <div><span class="k">과제 완료</span><span class="v">${done} / ${req.length}</span></div>
+        <div><span class="k">입력한 실제 시간</span><span class="v">${actual}분</span></div>
+        <div><span class="k">영상 상한</span><span class="v">${day.videoCap || 0}분</span></div>
+      </div>
+      <div class="ref-list">
+        <button type="button" class="btn primary" data-go-date="${esc(day.date)}">오늘 과제 펼치기</button>
+        ${day.isExam ? `<button type="button" class="btn" data-jump-tab="examprep">🎫 시험 준비</button>` : `<button type="button" class="btn" data-jump-tab="weakness">🩺 취약점 기록</button>`}
+      </div>`;
+  }
+
+  function renderCalendar() {
+    const cal = document.getElementById("calGrid");
+    cal.innerHTML = D.days.map((day) => {
+      const req = day.tasks.filter((t) => !t.optional);
+      const done = req.length > 0 && req.every((t) => lsGet(K.taskDone(t.id)) === "1");
+      const cls = ["day-chip",
+        day.date === selectedDate ? "selected" : "",
+        done ? "done" : "",
+        day.isExam ? "exam" : "",
+        day.date === today ? "today" : ""].filter(Boolean).join(" ");
+      const short = day.date.slice(5).replace("-", "/");
+      return `<button type="button" class="${cls}" data-go-date="${day.date}">
+        <div class="d-date"><span>${short}</span><span>${day.isExam ? "🎯" : done ? "✅" : ""}</span></div>
+        <div class="d-min">${day.isExam ? esc(day.phase) : `${day.baseMin}분`}</div>
+      </button>`;
+    }).join("");
+  }
+
+  function practiceButtons(list) {
+    if (!list || !list.length) return "";
+    const combos = new Set();
+    const singles = [];
+    list.forEach((id) => {
+      if (/^N0\d$/.test(id)) { singles.push({ id, kind: "note" }); return; }
+      if (/^C\d\d-0\d$/.test(id)) { combos.add(id.slice(0, 3)); return; }
+      if (/^U\d\d-0\d$/.test(id)) { combos.add(id.slice(0, 3)); return; }
+      if (/^RP\d\d-\d\d$/.test(id)) { combos.add(id.slice(0, 4)); return; }
+      singles.push({ id, kind: "q" });
+    });
+    let out = "";
+    combos.forEach((c) => {
+      out += `<button type="button" class="btn sm accent-btn" data-combo="${c}">▶ ${c} 연속</button>`;
+    });
+    singles.slice(0, 14).forEach((s) => {
+      if (s.kind === "note") out += `<button type="button" class="btn sm" data-note="${s.id}">📝 ${s.id}</button>`;
+      else {
+        const isMock = /^[EM]\d\d/.test(s.id);
+        if (isMock) out += `<button type="button" class="btn sm" data-mock-open="${s.id}">⏱ ${s.id}</button>`;
+        else out += `<button type="button" class="btn sm" data-practice="${s.id}">▶ ${s.id}</button>`;
+      }
+    });
+    if (singles.length > 14) out += `<span class="muted">외 ${singles.length - 14}개</span>`;
+    return out;
+  }
+
+  function renderDay() {
+    const day = D.days.find((d) => d.date === selectedDate) || D.days[0];
+    const phase = D.phases.find((p) => p.id === day.phase);
+    const box = document.getElementById("dayDetail");
+
+    let tasks = "";
+    if (!day.tasks.length) {
+      tasks = `<div class="warn-box">${esc(day.note || "시험일에는 기본 학습시간을 배정하지 않습니다.")}</div>`;
+    } else {
+      tasks = day.tasks.map((t) => {
+        const checked = lsGet(K.taskDone(t.id)) === "1";
+        const actual = t.optional ? lsGet(K.opt1225, "") : lsGet(K.taskMin(t.id), "");
+        const memo = lsGet(K.taskMemo(t.id), "");
+        const videos = (t.videos || []).map((v) => {
+          const meta = D.videos.find((x) => x.id === v.id);
+          return `<button type="button" class="video-chip" data-video-id="${v.id}">🎬 ${v.id} · ${esc(v.range)}${meta ? ` · ${esc(meta.channel)}` : ""}</button>`;
+        }).join("");
+        const modeLabel = t.mode === "mock" ? "40분 모의고사" : t.mode === "diag" ? "무준비 진단" : t.mode === "analysis" ? "분석·교정" : t.mode === "mix" ? "무작위 MIX" : "학습";
+        return `<div class="task-item ${checked ? "checked" : ""}">
+          <div class="task-head">
+            <input type="checkbox" id="chk_${t.id}" data-task="${t.id}" ${checked ? "checked" : ""}>
+            <div class="task-main">
+              <div class="task-meta">
+                <span class="pill mono">${esc(t.id)}</span>
+                <span class="pill ${t.optional ? "amber" : "accent"}">${t.optional ? "선택 0~180분" : `계획 ${t.min}분`}</span>
+                <span class="pill">${esc(modeLabel)}</span>
+                ${(t.videos || []).length ? `<span class="pill">영상 ${(t.videos || []).reduce((s, v) => s + v.cap, 0)}분</span>` : ""}
+              </div>
+              <label class="task-title" for="chk_${t.id}">${esc(t.title)}</label>
+              <div class="task-scope">범위: ${esc(t.scope)}</div>
+              ${t.steps ? `<div class="task-steps"><strong>실행 순서</strong> ${esc(t.steps)}</div>` : ""}
+              ${t.output ? `<div class="task-output"><strong>최소 산출물</strong> ${esc(t.output)}</div>` : ""}
+              ${videos ? `<div class="ref-list">${videos}</div>` : ""}
+              ${(t.typeFocus || []).length ? `<div class="ref-list">${(t.typeFocus || []).map((tid) => `<button type="button" class="btn sm" data-type-jump="${tid}">🧩 ${tid} 유형</button>`).join("")}</div>` : ""}
+              <div class="ref-list">
+                ${/17\.[12]|Waiver/.test((t.scope || "") + (t.steps || "")) ? `<button type="button" class="btn sm" data-jump-tab="start">🚀 17.1~2 시험 안내</button>` : ""}
+                ${/10절/.test((t.scope || "") + (t.steps || "")) ? `<button type="button" class="btn sm" data-jump-tab="expressions">📖 10절 답변 구조·표현</button>` : ""}
+                ${/18\.4/.test((t.scope || "") + (t.steps || "")) ? `<button type="button" class="btn sm" data-jump-tab="types">🧩 18.4 문법·교정</button>` : ""}
+                ${/19\.6/.test((t.scope || "") + (t.steps || "")) ? `<button type="button" class="btn sm" data-jump-tab="combo">📒 19.6 경험 소재</button>` : ""}
+                ${practiceButtons(t.practice)}
+                ${(t.mockAlt || []).map((mid) => /^E/.test(mid)
+                  ? `<button type="button" class="btn sm amber-btn" data-mock-open="${mid}">⏱ ${mid} (외부)</button>`
+                  : `<button type="button" class="btn sm amber-btn" data-mock-start="${mid}">⏱ ${mid} (자체)</button>`).join("")}
+                ${t.weakness ? `<button type="button" class="btn sm" data-jump-tab="weakness">🩺 취약 유형 선택</button>` : ""}
+                ${t.mode === "analysis" ? `<button type="button" class="btn sm" data-jump-tab="weakness">📋 문항별 분석</button>` : ""}
+              </div>
+              <div class="task-inputs">
+                <input type="number" min="0" max="${t.optional ? 180 : 360}" class="input input-min" placeholder="실제(분)" data-min-task="${t.id}" data-opt="${t.optional ? "1" : "0"}" value="${esc(actual)}">
+                <input type="text" class="input input-memo" placeholder="학습 메모 / 교정 표현" data-memo-task="${t.id}" value="${esc(memo)}">
+              </div>
+            </div>
+          </div>
+        </div>`;
+      }).join("");
+    }
+
+    const refs = (day.refs || []).map((rid) => {
+      if (D.resources.find((r) => r.id === rid)) {
+        return `<button type="button" class="ref-link" data-ref="${rid}">↗ ${rid}</button>`;
+      }
+      if (D.evidence.find((r) => r.id === rid)) {
+        return `<span class="pill mono">근거 ${rid}</span>`;
+      }
+      return `<span class="pill">${esc(rid)}</span>`;
+    }).join("");
+
+    box.innerHTML = `
+      <div class="card-title">
+        <span>${esc(day.label)} · ${esc(day.topic)}</span>
+        <span class="pill accent">${esc(phase ? phase.period : day.phase)}</span>
+      </div>
+      <div class="day-badges">
+        <span class="pill">계획 ${day.baseMin}분</span>
+        <span class="pill">영상 상한 ${day.videoCap || 0}분</span>
+        ${day.split ? `<span class="pill">복습/학습/발화/교정 ${esc(day.split)}</span>` : ""}
+        ${day.focus ? `<span class="pill amber">${esc(day.focus)}</span>` : ""}
+      </div>
+      ${day.note ? `<div class="warn-box">${esc(day.note)}</div>` : ""}
+      ${tasks}
+      ${refs ? `<div class="ref-list">${refs}</div>` : ""}
+    `;
+    renderDayVideos(day);
+  }
+
+  function renderDayVideos(day) {
+    const ids = day.videos || [];
+    const capEl = document.getElementById("dayVideoCap");
+    if (capEl) capEl.textContent = `${day.videoCap || 0}분`;
+    const wp = document.getElementById("dayWatchPractice");
+    if (wp) {
+      const text = (D.videoPractice || {})[day.date];
+      wp.innerHTML = text ? `<strong>시청 후 실습</strong> ${esc(text)}` : "";
+      wp.style.display = text ? "block" : "none";
+    }
+    document.querySelectorAll("#dayVideos .video-item").forEach((el) => {
+      const id = el.dataset.vid;
+      el.hidden = !ids.includes(id);
+      if (ids.includes(id)) {
+        const ranges = [];
+        day.tasks.forEach((t) => (t.videos || []).forEach((v) => { if (v.id === id) ranges.push(v.range); }));
+        const span = el.querySelector(`[data-vrange="${id}"]`);
+        if (span) span.textContent = ranges.length ? `이 날짜: ${ranges.join(" / ")}` : "";
+      }
+    });
+    if (!ids.length) {
+      const box = document.getElementById("dayVideos");
+      if (box && !box.querySelector(".no-video")) {
+        const p = document.createElement("p");
+        p.className = "muted no-video";
+        p.textContent = "이 날짜에는 영상 배정이 없습니다. 자체 교재와 질문 연습으로 진행하세요.";
+        box.appendChild(p);
+      }
+    } else {
+      const nv = document.querySelector("#dayVideos .no-video");
+      if (nv) nv.remove();
+    }
+  }
+
+  function highlightVideo(id) {
+    const el = document.querySelector(`#dayVideos .video-item[data-vid="${id}"]`);
+    if (el) {
+      el.hidden = false;
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+      el.classList.add("flash");
+      setTimeout(() => el.classList.remove("flash"), 1400);
+    }
+  }
+
+  /* ───── 유형 ───── */
+  function renderTypes() {
+    const box = document.getElementById("typeCards");
+    box.innerHTML = D.types.map((t) => `
+      <div class="type-card">
+        <div class="type-head">
+          <span class="type-id mono">${t.id}</span>
+          <strong>${esc(t.ko)}</strong>
+          <span class="pill">${esc(t.where)}</span>
+        </div>
+        <div class="type-signals mono">${esc(t.signals)}</div>
+        <div class="type-row"><span class="k">시간대</span><span>${esc(t.time)}</span></div>
+        <div class="type-row"><span class="k">구조</span><span>${esc(t.structure)}</span></div>
+        <details class="type-example">
+          <summary>예문 · 체크 기준 펼치기</summary>
+          <p class="example-en">${esc(t.example)}</p>
+          <p class="muted">${esc(t.check)}</p>
+        </details>
+        <div class="ref-list"><button type="button" class="btn sm" data-type-jump="${t.id}">${t.id === "T00" ? "▶ 모의고사 Q1에서 연습" : "▶ 이 유형 질문 연습"}</button></div>
+      </div>
+    `).join("");
+
+    const five = document.getElementById("fiveSecTable");
+    five.innerHTML = `<thead><tr><th>들린 말</th><th>생각할 것</th><th>바로 시작할 말</th></tr></thead><tbody>` +
+      D.fiveSec.map((r) => `<tr><td class="mono">${esc(r.heard)}</td><td>${esc(r.think)}</td><td>${esc(r.start)}</td></tr>`).join("") + `</tbody>`;
+
+    const gr = document.getElementById("grammarTable");
+    gr.innerHTML = `<thead><tr><th>기능</th><th>틀린 예</th><th>교정 예</th><th>핵심</th></tr></thead><tbody>` +
+      D.grammar.map((g) => `<tr><td>${esc(g.fn)}</td><td class="bad-en">${esc(g.bad)}</td><td class="good-en">${esc(g.good)}</td><td>${esc(g.why)}</td></tr>`).join("") + `</tbody>`;
+
+    document.getElementById("irregularBox").textContent = `불규칙 동사: ${D.irregularVerbs}`;
+    document.getElementById("frameBox").textContent = `의문문 틀: ${D.questionFrames}`;
+    document.getElementById("recoveryList").innerHTML = D.recovery.map((r) => `<span class="recovery-chip mono">${esc(r)}</span>`).join("");
+
+    const lt = document.getElementById("lengthTable");
+    lt.innerHTML = `<thead><tr><th>구분</th><th>최초 연습 목표</th><th>이후 목표</th></tr></thead><tbody>` +
+      D.answerLength.map((r) => `<tr><td>${esc(r.kind)}</td><td>${esc(r.first)}</td><td>${esc(r.later)}</td></tr>`).join("") + `</tbody>`;
+
+    const tt = document.getElementById("timeTable");
+    tt.innerHTML = `<thead><tr><th>구간</th><th>권장 시간</th><th>내용</th></tr></thead><tbody>` +
+      D.timePlan.map((r) => `<tr><td>${esc(r.part)}</td><td>${esc(r.time)}</td><td>${esc(r.desc)}</td></tr>`).join("") + `</tbody>`;
+  }
+
+  /* ───── 콤보 ───── */
+  function renderCombo() {
+    const topics = D.topics.filter((t) => t.kind === "topic" && t.id !== "BG00");
+    const head = `<thead><tr><th>주제</th><th>T01 묘사</th><th>T02 습관</th><th>T03 경험</th><th>T04 비교</th><th>3연속</th></tr></thead>`;
+    const rows = topics.map((t, idx) => {
+      const combo = `C${pad(idx + 1)}`;
+      const cells = [1, 2, 3, 4].map((n) => {
+        const qid = `${combo}-0${n}`;
+        const st = getStatus(qid);
+        return `<td><button type="button" class="matrix-cell s${st}" data-practice="${qid}" title="${qid} · ${D.typeStatus[st]}"><span>${st === 3 ? "★" : st === 2 ? "✓" : st === 1 ? "·" : ""}</span></button></td>`;
+      }).join("");
+      return `<tr><th class="topic-th">${esc(t.name)}<span class="muted">${esc(combo)}</span></th>${cells}<td><button type="button" class="btn sm" data-combo="${combo}">▶</button></td></tr>`;
+    }).join("");
+    document.getElementById("comboMatrix").innerHTML = head + `<tbody>${rows}</tbody>`;
+
+    document.getElementById("comboTopicButtons").innerHTML = topics.map((t, idx) => {
+      const combo = `C${pad(idx + 1)}`;
+      return `<button type="button" class="btn sm" data-combo="${combo}">${esc(t.name)}</button>`;
+    }).join("");
+
+    document.getElementById("noteList").innerHTML = D.notes.map((n) => `
+      <div class="note-item">
+        <div class="note-head"><span class="pill mono">${n.id}</span><strong>${esc(n.topic)}</strong><span class="pill">${esc(n.related)}</span></div>
+        <div class="muted">${esc(n.write)}</div>
+        <textarea class="input full" placeholder="영어 키워드 3~5개" data-note-memo="${n.id}">${esc(lsGet(K.note(n.id), ""))}</textarea>
+      </div>
+    `).join("");
+  }
+
+  /* ───── 연속 연습 ───── */
+  function startSequence(ids, title) {
+    const valid = ids.filter((id) => QMAP.has(id));
+    if (!valid.length) return;
+    seq = { ids: valid, idx: 0, title };
+    document.getElementById("seqCard").style.display = "block";
+    document.getElementById("seqTitle").textContent = title;
+    renderSequence();
+    goTab("questions");
+    document.getElementById("seqCard").scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  function renderSequence() {
+    const box = document.getElementById("seqBox");
+    if (!seq) { box.innerHTML = ""; return; }
+    const q = QMAP.get(seq.ids[seq.idx]);
+    if (!q) { box.innerHTML = `<p class="muted">질문을 찾을 수 없습니다.</p>`; return; }
+    const st = getStatus(q.id);
+    const t = TMAP[q.typeId];
+    box.innerHTML = `
+      <div class="seq-progress">${seq.ids.map((id, i) => `<span class="seq-dot ${i < seq.idx ? "done" : i === seq.idx ? "now" : ""}">${i + 1}</span>`).join("")}</div>
+      <div class="task-meta">
+        <span class="pill mono">${esc(q.id)}</span>
+        <span class="pill accent">${esc(topicName(q.topicId))}</span>
+        <span class="pill">${esc(D.typeStatus[st])}</span>
+      </div>
+      <div class="q-en big">${esc(q.q)}</div>
+      <div class="ref-list">
+        <button type="button" class="btn sm" data-speak="${esc(q.q)}">🔊 듣기</button>
+        <button type="button" class="btn sm" data-hint="${q.id}">번역·힌트 보기</button>
+        <button type="button" class="btn sm" data-act="attempt" data-q="${q.id}">＋1회 시도 기록</button>
+      </div>
+      <div class="hint-box" id="seqHint" hidden>
+        ${q.ko ? `<p><strong>의도·키워드</strong> ${esc(q.ko)}</p>` : ""}
+        ${t ? `<p><strong>${t.id} 구조</strong> ${esc(t.structure)}</p><p class="muted">${esc(t.example)}</p>` : ""}
+      </div>
+      <div class="task-inputs">
+        <button type="button" class="btn ${st >= 1 ? "primary" : ""} sm" data-seqstatus="1" data-q="${q.id}">시도함</button>
+        <button type="button" class="btn ${st >= 2 ? "primary" : ""} sm" data-seqstatus="2" data-q="${q.id}">교정함</button>
+        <button type="button" class="btn ${st >= 3 ? "primary" : ""} sm" data-seqstatus="3" data-q="${q.id}">변형 확인</button>
+        <button type="button" class="btn sm" data-seqnext="1">${seq.idx === seq.ids.length - 1 ? "완료" : "다음 질문 →"}</button>
+      </div>
+      <textarea class="input full" style="margin-top:8px;" placeholder="교정 메모 (원래 표현 → 교정 표현)" data-qmemo="${q.id}">${esc(lsGet(K.qMemo(q.id), ""))}</textarea>
+      ${analysisBox(q.id)}
+    `;
+    const hb = document.getElementById("seqHint");
+    if (hb) hb.hidden = true;
+  }
+
+  /* ───── 질문 은행 ───── */
+  function buildQuestionFilters() {
+    const topicSel = document.getElementById("qTopicFilter");
+    const groups = [
+      { label: "14개 학습 주제", kind: "topic" },
+      { label: "돌발", kind: "surprise" },
+      { label: "롤플레이", kind: "role" }
+    ];
+    let html = `<option value="ALL">전체 주제 (132)</option>`;
+    groups.forEach((g) => {
+      html += `<optgroup label="${g.label}">`;
+      D.topics.filter((t) => t.kind === g.kind).forEach((t) => { html += `<option value="${t.id}">${esc(t.name)}</option>`; });
+      html += `</optgroup>`;
+    });
+    topicSel.innerHTML = html;
+
+    const typeSel = document.getElementById("qTypeFilter");
+    typeSel.innerHTML = `<option value="ALL">전체 유형 (T00~T10)</option>` +
+      D.types.map((t) => `<option value="${t.id}">${t.id} ${esc(t.ko)}</option>`).join("");
+  }
+
+  function filteredQuestions() {
+    const topic = document.getElementById("qTopicFilter").value;
+    const type = document.getElementById("qTypeFilter").value;
+    const src = document.getElementById("qSrcFilter").value;
+    const status = document.getElementById("qStatusFilter").value;
+    const kw = document.getElementById("qSearch").value.trim().toLowerCase();
+    return B.questions.filter((q) => {
+      if (topic !== "ALL" && q.topicId !== topic) return false;
+      if (type !== "ALL" && q.typeId !== type && !(q.sec || []).includes(type)) return false;
+      if (src !== "ALL" && q.src !== src) return false;
+      if (status !== "ALL" && String(getStatus(q.id)) !== status) return false;
+      if (quickMode === "today") {
+        const day = D.days.find((x) => x.date === today);
+        const allowed = new Set();
+        if (day) day.tasks.forEach((t) => (t.practice || []).forEach((id) => allowed.add(id)));
+        if (!allowed.has(q.id)) return false;
+      }
+      if (kw) {
+        const hay = `${q.id} ${q.q} ${q.ko} ${topicName(q.topicId)} ${q.typeId}`.toLowerCase();
+        if (!hay.includes(kw)) return false;
+      }
+      return true;
+    });
+  }
+
+  function questionCard(q) {
+    const st = getStatus(q.id);
+    const t = TMAP[q.typeId];
+    const done = lsGet(K.qDone(q.id)) === "1";
+    const errs = getErrors(q.id);
+    const attempts = getAttempts(q.id);
+    return `<div class="q-item ${done ? "checked" : ""}" data-qcard="${q.id}">
+      <div class="q-head">
+        <input type="checkbox" data-qdone="${q.id}" ${done ? "checked" : ""} aria-label="완료">
+        <div class="q-main">
+          <div class="task-meta">
+            <span class="pill mono">${esc(q.id)}</span>
+            <span class="pill accent">${esc(topicName(q.topicId))}</span>
+            ${typeBadges(q)}
+            <span class="pill st${st}">${esc(D.typeStatus[st])}</span>
+            ${attempts ? `<span class="pill">${attempts}회</span>` : ""}
+          </div>
+          <div class="q-en">${esc(q.q)}</div>
+          <div class="ref-list">
+            <button type="button" class="btn sm" data-speak="${esc(q.q)}">🔊 듣기</button>
+            <button type="button" class="btn sm" data-hint="${q.id}">번역·힌트</button>
+            ${["C", "U", "RP"].includes(q.src) && q.combo ? `<button type="button" class="btn sm" data-combo="${q.combo}">▶ ${q.combo} 연속</button>` : ""}
+            <button type="button" class="btn sm" data-act="attempt" data-q="${q.id}">＋시도</button>
+          </div>
+          <div class="hint-box" id="hint_${q.id}" hidden>
+            ${q.ko ? `<p><strong>의도·키워드</strong> ${esc(q.ko)}</p>` : ""}
+            ${t ? `<p><strong>${t.id} ${esc(t.ko)} · ${esc(t.structure)}</strong></p><p class="muted">${esc(t.example)}</p><p class="muted">체크: ${esc(t.check)}</p>` : ""}
+          </div>
+          <div class="q-controls">
+            <select class="input" data-qstatus="${q.id}">
+              ${D.typeStatus.map((s, i) => `<option value="${i}" ${st === i ? "selected" : ""}>${i} · ${esc(s)}</option>`).join("")}
+            </select>
+            <textarea class="input full" placeholder="내 경험 키워드 · 교정 문장 메모" data-qmemo="${q.id}">${esc(lsGet(K.qMemo(q.id), ""))}</textarea>
+            <details class="err-box">
+              <summary>오류 태그 ${errs.length ? `(${errs.length})` : ""}</summary>
+              <div class="err-chips">
+                ${D.errorTags.map((e) => `<button type="button" class="err-chip ${errs.includes(e.id) ? "active" : ""}" data-err="${e.id}" data-q="${q.id}">${e.id} ${esc(e.name)}</button>`).join("")}
+              </div>
+            </details>
+            ${analysisBox(q.id)}
+          </div>
+        </div>
+      </div>
+    </div>`;
+  }
+
+  function renderQuestions() {
+    const items = filteredQuestions();
+    const list = document.getElementById("qList");
+    const shown = items.slice(0, qShown);
+    list.innerHTML = shown.map(questionCard).join("") || `<p class="muted">${quickMode === "today" ? "오늘 날짜에 배정된 연습 질문이 없습니다. 일정에서 오늘 과제를 확인하세요." : "조건에 맞는 질문이 없습니다."}</p>`;
+    const more = document.getElementById("btnMoreQ");
+    more.style.display = items.length > qShown ? "inline-flex" : "none";
+    more.textContent = `더 보기 (${qShown} / ${items.length})`;
+
+    const rbox = document.getElementById("randomQBox");
+    if (randomQId && QMAP.has(randomQId)) {
+      const q = QMAP.get(randomQId);
+      rbox.style.display = "block";
+      rbox.innerHTML = `<div class="task-meta"><span class="pill amber">🎲 무작위 출제</span><span class="pill mono">${esc(q.id)}</span><span class="pill accent">${esc(topicName(q.topicId))}</span>${typeBadges(q)}</div>
+        <div class="q-en">${esc(q.q)}</div>
+        <div class="ref-list"><button type="button" class="btn sm" data-speak="${esc(q.q)}">🔊 듣기</button><button type="button" class="btn sm" data-hint="random">번역·힌트</button></div>
+        <div class="hint-box" id="hint_random" hidden>
+          ${q.ko ? `<p><strong>의도·키워드</strong> ${esc(q.ko)}</p>` : ""}
+          ${TMAP[q.typeId] ? `<p><strong>${q.typeId} ${esc(TMAP[q.typeId].ko)} · ${esc(TMAP[q.typeId].structure)}</strong></p><p class="muted">${esc(TMAP[q.typeId].example)}</p>` : ""}
+        </div>`;
+    } else {
+      rbox.style.display = "none";
+      rbox.innerHTML = "";
+    }
+
+    const sEl = document.getElementById("structList");
+    if (sEl && D.answerStructures) {
+      sEl.innerHTML = D.answerStructures.map((s) => `<div class="expr-item"><strong>${esc(s.type)}</strong><span>${esc(s.flow)}</span></div>`).join("");
+    }
+    const eEl = document.getElementById("exprList");
+    if (eEl && D.expressions) {
+      eEl.innerHTML = D.expressions.map((ex) => `<div class="expr-item"><strong>${esc(ex.fn)}</strong><span class="mono">${esc(ex.en)}</span><button type="button" class="btn sm" data-speak="${esc(ex.en)}">🔊</button></div>`).join("");
+    }
+  }
+
+  /* ───── 돌발·롤플레이 ───── */
+  function setBlock(set, title, cls) {
+    const qs = set.qs.map((id) => QMAP.get(id)).filter(Boolean);
+    const statuses = qs.map((q) => getStatus(q.id));
+    const cleared = statuses.filter((s) => s === 3).length;
+    return `<div class="set-card ${cls}">
+      <div class="set-head"><strong>${esc(title)}</strong><span class="pill">${cleared} / ${qs.length} 변형 확인</span></div>
+      ${qs.map((q) => `<div class="set-q"><span class="pill mono">${esc(q.id)}</span><span class="pill accent">${esc(q.typeId)}</span><span class="q-en small">${esc(q.q)}</span><span class="pill st${getStatus(q.id)}">${esc(D.typeStatus[getStatus(q.id)])}</span></div>`).join("")}
+      <div class="ref-list"><button type="button" class="btn sm accent-btn" data-combo="${set.id}">▶ ${set.id} 3연속 시작</button></div>
+    </div>`;
+  }
+
+  function renderSurprise() {
+    const uSets = ["U01", "U02", "U03", "U04", "U05"].map((id, i) => {
+      const qs = B.questions.filter((q) => q.src === "U" && q.combo === id);
+      return setBlock({ id, qs: qs.map((q) => q.id) }, `${id} · ${topicName(id)}`, "surprise");
+    }).join("");
+    document.getElementById("surpriseSets").innerHTML = uSets;
+
+    const rpSets = ["RP01", "RP02", "RP03", "RP04"].map((id) => {
+      const qs = B.questions.filter((q) => q.src === "RP" && q.combo === id);
+      return setBlock({ id, qs: qs.map((q) => q.id) }, `${id} · ${topicName(id)}`, "role");
+    }).join("");
+    document.getElementById("roleSets").innerHTML = rpSets;
+
+    const xs = B.questions.filter((q) => q.src === "X");
+    document.getElementById("extraList").innerHTML = xs.map((q) => `
+      <div class="set-q clickable" data-practice="${q.id}">
+        <span class="pill mono">${esc(q.id)}</span><span class="pill accent">${esc(q.typeId)}</span>
+        <span class="q-en small">${esc(q.q)}</span>
+        <span class="pill st${getStatus(q.id)}">${esc(D.typeStatus[getStatus(q.id)])}</span>
+      </div>`).join("");
+  }
+
+  /* ───── 모의고사 ───── */
+  function renderExternalMockLogs() {
+    const box = document.getElementById("externalMockLogs");
+    box.innerHTML = D.externalMocks.map((mk) => {
+      const log = lsJSON(K.mockLog(mk.id), {});
+      return `<div class="task-item">
+        <div class="task-meta"><span class="pill mono">${esc(mk.id)}</span><span class="pill amber">${esc(mk.date)}</span><span class="pill">${esc(mk.level)}</span><span class="pill accent">대체 ${esc(mk.alt)}</span></div>
+        <div class="task-title">${esc(mk.title)}</div>
+        <div class="task-inputs">
+          <input type="text" class="input input-min" placeholder="답변 문항 수" data-exfield="answered" data-ex="${mk.id}" value="${esc(log.answered || "")}">
+          <input type="text" class="input input-min" placeholder="소요(분)" data-exfield="duration" data-ex="${mk.id}" value="${esc(log.duration || "")}">
+          <input type="text" class="input input-memo" placeholder="실제 출제 유형 (예: T01,T03,T05)" data-exfield="types" data-ex="${mk.id}" value="${esc(log.types || "")}">
+          <input type="text" class="input input-memo" placeholder="부족 유형 2~3개 및 교정 표현" data-exfield="weak" data-ex="${mk.id}" value="${esc(log.weak || "")}">
+        </div>
+      </div>`;
+    }).join("");
+  }
+
+  function renderMockSets() {
+    const box = document.getElementById("mockSetCards");
+    box.innerHTML = B.mockSets.map((m) => {
+      const run = lsJSON(K.mockReal(m.id), {});
+      return `<div class="mock-set-card">
+        <div class="card-title"><span>${esc(m.title)}</span><span class="pill amber">${esc(m.date)}</span></div>
+        <p class="muted">${esc(m.note)}</p>
+        <div class="ref-list">
+          ${m.groups.map((g) => `<span class="pill">${esc(g.range)} ${esc(g.label)}</span>`).join("")}
+        </div>
+        ${run.date ? `<p class="muted">최근 기록: ${esc(run.date)} · ${run.durationSec ? Math.round(run.durationSec / 60) + "분" : "-"} · ${run.answered || 0}/15 응답 · 중간 선택 ${esc(run.difficulty || "미선택")}</p>` : `<p class="muted">아직 실전 기록이 없습니다.</p>`}
+        <div class="ref-list">
+          <button type="button" class="btn primary sm" data-mock-start="${m.id}">⏱ 40분 실전 모드 시작</button>
+          <button type="button" class="btn sm" data-mock-review="${m.id}">재연습(유형 보기)</button>
+        </div>
+      </div>`;
+    }).join("");
+  }
+
+  function speakEnglish(text, btn) {
+    if (!("speechSynthesis" in window)) {
+      if (btn) btn.textContent = "음성 미지원";
+      return false;
+    }
+    try {
+      window.speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = "en-US";
+      u.rate = 0.95;
+      window.speechSynthesis.speak(u);
+      return true;
+    } catch (_) {
+      if (btn) btn.textContent = "음성 제한";
+      return false;
+    }
+  }
+
+  function startMock(mid) {
+    const set = MOCKMAP[mid];
+    if (!set) return;
+    mock = {
+      mid, idx: 0, start: Date.now(), qStart: Date.now(),
+      listens: 0, answers: {}, diff: "", diffDone: false
+    };
+    lastMock = null;
+    document.getElementById("mockRunnerCard").style.display = "block";
+    document.getElementById("mockResultCard").style.display = "none";
+    document.getElementById("mockRunTitle").textContent = `${mid} · 40분 실전 모드`;
+    renderMockQuestion();
+    if (mockTicker) clearInterval(mockTicker);
+    mockTicker = setInterval(mockTick, 1000);
+    goTab("mock");
+    document.getElementById("mockRunnerCard").scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  function mockElapsed() {
+    return mock ? Math.floor((Date.now() - mock.start) / 1000) : 0;
+  }
+
+  function mockTick() {
+    if (!mock) return;
+    const left = 40 * 60 - mockElapsed();
+    const el = document.getElementById("mockRunTimer");
+    if (el) el.textContent = fmtClock(left);
+    if (left <= 0) finishMock(true);
+  }
+
+  function renderMockQuestion() {
+    if (!mock) return;
+    const set = MOCKMAP[mock.mid];
+    const q = set.questions[mock.idx];
+    if (!q) { finishMock(false); return; }
+    mock.listens = 0;
+    mock.qStart = Date.now();
+    document.getElementById("mockRunProgress").textContent = `Q${q.n} / ${set.questions.length}`;
+    document.getElementById("mockRunBox").innerHTML = `
+      <div class="mock-q">
+        <div class="mock-q-num mono">Q${q.n}</div>
+        <div class="q-en big">${esc(q.q)}</div>
+        <p class="muted">질문은 최대 2회 청취합니다. 유형·번역·힌트는 종료 후 공개됩니다.</p>
+      </div>`;
+    const listen = document.getElementById("mockListen");
+    listen.textContent = "🔊 듣기 (0/2)";
+    listen.disabled = false;
+    document.getElementById("mockNext").textContent = mock.idx === set.questions.length - 1 ? "마지막 질문 · 결과 보기" : "다음 질문 →";
+    document.getElementById("mockNext").disabled = false;
+    document.getElementById("mockListen").disabled = false;
+    document.getElementById("mockFinish").style.display = "inline-flex";
+    const diffBox = document.getElementById("mockRunDiff");
+    diffBox.innerHTML = "";
+    document.getElementById("mockRunBox").style.display = "block";
+  }
+
+  function showDiffChoice() {
+    document.getElementById("mockRunBox").style.display = "none";
+    document.getElementById("mockNext").disabled = true;
+    document.getElementById("mockListen").disabled = true;
+    document.getElementById("mockRunDiff").innerHTML = `
+      <div class="diff-box">
+        <strong>Q7 이후 · 중간 난이도 재선택</strong>
+        <p class="muted">실제 문제 난이도를 동적으로 바꾸는 공식 알고리즘이 아닙니다. 선택은 연습 기록으로만 남습니다.</p>
+        <div class="ref-list">
+          <button type="button" class="btn sm" data-mock-diff="쉬운">쉬운 질문</button>
+          <button type="button" class="btn sm primary" data-mock-diff="비슷한">비슷한 질문</button>
+          <button type="button" class="btn sm" data-mock-diff="어려운">어려운 질문</button>
+        </div>
+      </div>`;
+  }
+
+  function saveMockAnswer() {
+    if (!mock) return;
+    const set = MOCKMAP[mock.mid];
+    const q = set.questions[mock.idx];
+    if (!q) return;
+    mock.answers[q.id] = { sec: Math.max(0, Math.round((Date.now() - mock.qStart) / 1000)), listened: mock.listens };
+    lsSet(K.qSec(q.id), String(mock.answers[q.id].sec));
+  }
+
+  function nextMock() {
+    if (!mock) return;
+    const set = MOCKMAP[mock.mid];
+    saveMockAnswer();
+    if (mock.idx === set.questions.length - 1) { finishMock(false); return; }
+    mock.idx += 1;
+    if (mock.idx === 7 && !mock.diffDone) { showDiffChoice(); return; }
+    renderMockQuestion();
+  }
+
+  function finishMock(auto) {
+    if (!mock) return;
+    saveMockAnswer();
+    const set = MOCKMAP[mock.mid];
+    const dur = Math.min(40 * 60, mockElapsed());
+    const answered = Object.keys(mock.answers).length;
+    const run = {
+      date: today, durationSec: dur, answered, total: set.questions.length,
+      difficulty: mock.diff || "미선택", autoEnded: !!auto, finishedAt: new Date().toISOString()
+    };
+    lsSetJSON(K.mockReal(set.id), run);
+    if (mockTicker) { clearInterval(mockTicker); mockTicker = null; }
+    lastMock = { set, run, answers: mock.answers };
+    mock = null;
+    document.getElementById("mockRunnerCard").style.display = "none";
+    renderMockResult(lastMock);
+    renderMockSets();
+    renderHeader();
+  }
+
+  function renderMockResult(data) {
+    const { set, run, answers } = data;
+    const card = document.getElementById("mockResultCard");
+    card.style.display = "block";
+    document.getElementById("mockResultTitle").textContent = `${set.id} 결과 · 학습 모드`;
+    document.getElementById("mockResultMeta").textContent = `${run.date} · ${Math.round(run.durationSec / 60)}분 · ${run.answered}/15 · 중간 ${run.difficulty}`;
+    document.getElementById("mockResultBox").innerHTML = `
+      <div class="warn-box">${run.autoEnded ? "40분이 종료되어 자동 확정되었습니다. " : ""}질문 유형이 공개되었습니다. 문항별로 22절 기준을 기록하세요. 녹음·실제 수행 확인 없이 점수를 자동 부여하지 않습니다.</div>
+      ${set.questions.map((q) => {
+        const an = lsJSON(K.mockAn(set.id, q.id), {});
+        const a = answers[q.id] || {};
+        const t = TMAP[q.typeId];
+        return `<div class="mock-an-item">
+          <div class="task-meta"><span class="pill mono">Q${q.n}</span><span class="pill accent">${esc(q.typeId)} ${t ? esc(t.ko) : ""}</span><span class="pill">${a.sec ? a.sec + "초" : "기록 없음"}</span></div>
+          <div class="q-en small">${esc(q.q)}</div>
+          ${t ? `<div class="muted">${esc(t.id)} 구조: ${esc(t.structure)}</div>` : ""}
+          <details class="mock-an-details">
+            <summary>문항별 분석 기록</summary>
+            <div class="an-grid">
+              <label>이해 <select class="input" data-mkfield="understood" data-mid="${set.id}" data-mq="${q.id}">${opt(["예", "부분", "아니오", "미평가"], an.understood)}</select></label>
+              <label>응답 <select class="input" data-mkfield="answered" data-mid="${set.id}" data-mq="${q.id}">${opt(["완료", "부분", "미응답"], an.answered)}</select></label>
+              <label>시간대 <select class="input" data-mkfield="timeFrame" data-mid="${set.id}" data-mq="${q.id}">${opt(["적절", "혼재", "부적절", "해당없음", "미평가"], an.timeFrame)}</select></label>
+              <label>연결 <select class="input" data-mkfield="coherence" data-mid="${set.id}" data-mq="${q.id}">${opt(["연결", "나열", "끊김", "미평가"], an.coherence)}</select></label>
+              <label>전달 <select class="input" data-mkfield="comprehensibility" data-mid="${set.id}" data-mq="${q.id}">${opt(["대체로 이해", "부분 이해", "곤란", "미평가"], an.comprehensibility)}</select></label>
+              <label>재답변 <select class="input" data-mkfield="retry" data-mid="${set.id}" data-mq="${q.id}">${opt(["완료", "미완료", "미평가"], an.retry)}</select></label>
+              <label>전이 <select class="input" data-mkfield="transfer" data-mid="${set.id}" data-mq="${q.id}">${opt(["완료", "미완료", "미평가"], an.transfer)}</select></label>
+              <label class="an-correction">교정 <input type="text" class="input" placeholder="원래 표현 → 교정 표현" data-mkfield="correction" data-mid="${set.id}" data-mq="${q.id}" value="${esc(an.correction || "")}"></label>
+            </div>
+            <div class="err-chips">
+              ${D.errorTags.map((e) => `<button type="button" class="err-chip ${(an.err || []).includes(e.id) ? "active" : ""}" data-mkerr="${e.id}" data-mid="${set.id}" data-mq="${q.id}">${e.id}</button>`).join("")}
+            </div>
+          </details>
+        </div>`;
+      }).join("")}`;
+    card.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  function opt(list, current) {
+    const cur = current === undefined || current === null ? "" : current;
+    return `<option value="">선택</option>` + list.map((v) => `<option value="${esc(v)}" ${cur === v ? "selected" : ""}>${esc(v)}</option>`).join("");
+  }
+
+  function analysisBox(qid) {
+    const an = lsJSON(K.qAn(qid), {});
+    return `<details class="an-box">
+      <summary>22절 분석 기록 (선택)</summary>
+      <div class="an-grid">
+        <label>이해 <select class="input" data-qafield="understood" data-qid="${qid}">${opt(["예", "부분", "아니오", "미평가"], an.understood)}</select></label>
+        <label>응답 <select class="input" data-qafield="answered" data-qid="${qid}">${opt(["완료", "부분", "미응답"], an.answered)}</select></label>
+        <label>시간대 <select class="input" data-qafield="timeFrame" data-qid="${qid}">${opt(["적절", "혼재", "부적절", "해당없음", "미평가"], an.timeFrame)}</select></label>
+        <label>연결 <select class="input" data-qafield="coherence" data-qid="${qid}">${opt(["연결", "나열", "끊김", "미평가"], an.coherence)}</select></label>
+        <label>전달 <select class="input" data-qafield="comprehensibility" data-qid="${qid}">${opt(["대체로 이해", "부분 이해", "곤란", "미평가"], an.comprehensibility)}</select></label>
+        <label>재답변 <select class="input" data-qafield="retry" data-qid="${qid}">${opt(["완료", "미완료", "미평가"], an.retry)}</select></label>
+        <label>전이 <select class="input" data-qafield="transfer" data-qid="${qid}">${opt(["완료", "미완료", "미평가"], an.transfer)}</select></label>
+        <label>발화(초) <input type="number" min="0" class="input" data-qafield="actualSeconds" data-qid="${qid}" value="${esc(an.actualSeconds || "")}"></label>
+        <label class="an-correction">요구 사항 <input type="text" class="input" placeholder="예: 장소, 이유, 질문 3개" data-qafield="requirements" data-qid="${qid}" value="${esc(an.requirements || "")}"></label>
+        <label class="an-correction">교정 <input type="text" class="input" placeholder="원래 표현 → 교정 표현" data-qafield="correction" data-qid="${qid}" value="${esc(an.correction || "")}"></label>
+      </div>
+    </details>`;
+  }
+
+  function reviewMock(mid) {
+    const set = MOCKMAP[mid];
+    if (!set) return;
+    const run = lsJSON(K.mockReal(mid), {});
+    lastMock = { set, run: { date: "재연습", durationSec: 0, answered: 0, difficulty: "미선택" }, answers: {} };
+    renderMockResult(lastMock);
+    goTab("mock");
+  }
+
+  /* ───── 평가 QL ───── */
+  function renderEval() {
+    const wrap = document.getElementById("evalList");
+    let total = 0;
+    let all = true;
+    wrap.innerHTML = D.evalItems.map((item) => {
+      const val = parseInt(lsGet(K.evalScore(item.id), "0"), 10);
+      if (val >= 1 && val <= 5) total += val;
+      else all = false;
+      return `<div class="score-row">
+        <div class="score-info">
+          <strong>${esc(item.id)} ${esc(item.name)}</strong>
+          <div class="muted">${esc(item.desc)}</div>
+          <div class="anchor-line"><span>1점 ${esc(item.a1)}</span><span>3점 ${esc(item.a3)}</span><span>5점 ${esc(item.a5)}</span></div>
+        </div>
+        <div class="score-btns">
+          ${[1, 2, 3, 4, 5].map((n) => `<button type="button" class="score-btn ${val === n ? "active" : ""}" data-ql="${item.id}" data-score="${n}">${n}</button>`).join("")}
+          <button type="button" class="btn sm" data-ql="${item.id}" data-score="0">해제</button>
+        </div>
+      </div>`;
+    }).join("");
+    document.getElementById("evalTotal").textContent = all
+      ? `총점 ${total} / 30점 (자체 학습 지표, 공식 등급 환산 아님)`
+      : "미평가 항목이 있어 총점을 계산하지 않습니다 (6개 항목 모두 입력 시 표시)";
+  }
+
+  /* ───── 취약점 ───── */
+  function renderWeakness() {
+    const counts = {};
+    D.errorTags.forEach((e) => { counts[e.id] = 0; });
+    let evaluated = 0;
+    B.questions.forEach((q) => {
+      const errs = getErrors(q.id);
+      if (errs.length) evaluated += 1;
+      errs.forEach((e) => { if (counts[e] !== undefined) counts[e] += 1; });
+    });
+    document.getElementById("errorStats").innerHTML = `
+      <div class="mini-stat"><span>오류 태그가 기록된 질문</span><strong>${evaluated} / 132</strong></div>
+      <div class="mini-stat"><span>가장 많은 오류</span><strong>${topError(counts)}</strong></div>`;
+
+    document.getElementById("errorTable").innerHTML = `<thead><tr><th>코드</th><th>오류</th><th>기록</th><th>교정 방향</th></tr></thead><tbody>` +
+      D.errorTags.map((e) => `<tr><td class="mono">${e.id}</td><td>${esc(e.name)}</td><td class="mono">${counts[e.id]}</td><td>${esc(e.fix)}</td></tr>`).join("") + `</tbody>`;
+
+    const rows = D.types.map((t) => {
+      const qs = B.questions.filter((q) => q.typeId === t.id);
+      const first = qs.filter((q) => getStatus(q.id) >= 1).length;
+      let retry = 0;
+      let transfer = 0;
+      let last = "";
+      const errCount = {};
+      qs.forEach((q) => {
+        retry += Math.max(0, getAttempts(q.id) - 1);
+        if (getStatus(q.id) === 3) transfer += 1;
+        const a = lsJSON(K.qAttempt(q.id), {});
+        if (a.last && a.last > last) last = a.last;
+        getErrors(q.id).forEach((e) => { errCount[e] = (errCount[e] || 0) + 1; });
+      });
+      const top = Object.keys(errCount).sort((a, b) => errCount[b] - errCount[a])[0] || "-";
+      return `<tr>
+        <td class="mono">${t.id}</td><td>${esc(t.ko)}</td><td class="mono">${first}</td><td class="mono">${retry}</td><td class="mono">${transfer}</td>
+        <td>${esc(last || "-")}</td><td class="mono">${esc(top)}</td>
+        <td><button type="button" class="btn sm" data-type-jump="${t.id}">추천 질문</button></td>
+      </tr>`;
+    }).join("");
+    document.getElementById("typeStatusTable").innerHTML = `<thead><tr><th>유형</th><th>이름</th><th>첫 시도</th><th>재답변</th><th>변형 확인</th><th>마지막</th><th>주 오류</th><th>질문</th></tr></thead><tbody>${rows}</tbody>`;
+
+    document.getElementById("weaknessList").innerHTML = `
+      <div class="ref-list" style="margin-bottom:8px;"><span class="muted">날짜 이동:</span><button type="button" class="btn sm" data-go-date="2026-12-22">12/22 취약 1</button><button type="button" class="btn sm" data-go-date="2026-12-23">12/23 취약 2</button></div>` +
+      D.weaknessMap.map((w) => `
+      <div class="weak-row">
+        <div class="weak-name">${esc(w.w)}</div>
+        <div class="weak-see muted">${esc(w.see)}</div>
+        <div class="weak-train">${esc(w.train)}</div>
+        <div class="weak-recheck muted">재확인: ${esc(w.recheck)}</div>
+        <div class="ref-list">${(w.qs || []).slice(0, 4).map((id) => `<button type="button" class="btn sm" data-practice="${id}">▶ ${id}</button>`).join("")}</div>
+      </div>`).join("");
+
+    document.getElementById("weakVideoTable").innerHTML = `<thead><tr><th>취약점</th><th>영상 및 범위</th><th>재답변 자료</th></tr></thead><tbody>` +
+      D.weakVideoMap.map((w) => `<tr><td>${esc(w.w)}</td><td>${esc(w.video)}</td><td>${esc(w.re)}</td></tr>`).join("") + `</tbody>`;
+
+    const topics = D.topics.filter((t) => t.kind === "topic" && t.id !== "BG00");
+    document.getElementById("topicStatusSummary").innerHTML = topics.map((t, i) => {
+      const combo = `C${pad(i + 1)}`;
+      const cells = [1, 2, 3, 4].map((n) => {
+        const st = getStatus(`${combo}-0${n}`);
+        return `<span class="mini-cell s${st}" title="${combo}-0${n}">${st === 3 ? "★" : st === 2 ? "✓" : st === 1 ? "·" : ""}</span>`;
+      }).join("");
+      const cleared = [1, 2, 3, 4].filter((n) => getStatus(`${combo}-0${n}`) === 3).length;
+      return `<div class="topic-status-row"><span class="topic-name">${esc(t.name)}</span>${cells}<span class="muted">${cleared}/4 변형 확인</span></div>`;
+    }).join("");
+  }
+
+  function topError(counts) {
+    let best = "-";
+    let n = 0;
+    Object.keys(counts).forEach((k) => { if (counts[k] > n) { n = counts[k]; best = k; } });
+    return n ? `${best} (${n})` : "-";
+  }
+
+  /* ───── 시험 준비 ───── */
+  function renderExamPrep() {
+    document.getElementById("difficultyList").innerHTML = D.difficultyGuide.map((d) => `<div class="rule-item">${esc(d)}</div>`).join("");
+    document.getElementById("preExamChecks").innerHTML = D.preExamChecklist.map((c, i) => `
+      <label class="checkline"><input type="checkbox" data-precheck="${i}" ${lsGet(K.preCheck(i)) === "1" ? "checked" : ""}> ${esc(c)}</label>`).join("");
+    document.getElementById("examChecks").innerHTML = D.examChecks.map((c) => `
+      <label class="checkline"><input type="checkbox" data-examprep="${c.id}" ${lsGet(K.examPrep(c.id)) === "1" ? "checked" : ""}> ${esc(c.label)}</label>`).join("");
+    document.getElementById("examRules").innerHTML = `
+      <div class="rule-item">시험 시작 10분 전까지 입실하도록 공지되어 있으므로 이동 여유를 더 둡니다. 지각이나 규정 신분증 미지참은 응시 불가 사유이며 개인 예약 안내가 우선입니다.</div>
+      <div class="rule-item">음성 장비나 화면 문제가 생기면 임의 조작하지 않고 즉시 감독관에게 알립니다.</div>
+      <div class="rule-item">모바일 신분증은 공식 허용 범위와 정상 작동 조건을 확인해야 하며 캡처본은 대체하지 않습니다.</div>`;
+    document.getElementById("examDayList").innerHTML = D.examDayRules.map((r) => `<div class="rule-item">${esc(r)}</div>`).join("");
+
+    ["EX01", "EX02"].forEach((exId) => {
+      const data = lsJSON(K.exam(exId), {});
+      const diff = document.getElementById(`diff_${exId}`);
+      const res = document.getElementById(`res_${exId}`);
+      const memo = document.getElementById(`memo_${exId}`);
+      diff.value = data.difficulty || (exId === "EX01" ? "4-4" : "5-5");
+      res.value = data.result || "";
+      memo.value = data.memo || "";
+    });
+  }
+
+  /* ───── 서베이 ───── */
+  function renderSurvey() {
+    const group = document.getElementById("surveyGroupFilter").value;
+    const list = document.getElementById("surveyList");
+    const filtered = D.survey.filter((s) => group === "ALL" || s.group.startsWith(group));
+    list.innerHTML = filtered.map((s) => {
+      const done = lsGet(K.surveyDone(s.id)) === "1";
+      const memo = lsGet(K.surveyMemo(s.id), "");
+      return `<div class="task-item ${done ? "checked" : ""}">
+        <div class="task-head">
+          <input type="checkbox" id="sv_${s.id}" data-sv="${s.id}" ${done ? "checked" : ""}>
+          <div class="task-main">
+            <div class="task-meta">
+              <span class="pill mono">${esc(s.id)}</span><span class="pill accent">${esc(s.group)}</span><span class="pill">${esc(s.category)}</span><span class="pill">학습일: ${esc(s.dates.join(", "))}</span>
+            </div>
+            <label class="task-title" for="sv_${s.id}">${esc(s.name)}</label>
+            <div class="task-scope">체크 포인트: ${esc(s.check)}</div>
+            <div class="task-inputs">
+              <input type="text" class="input input-memo" placeholder="내 경험 소재 메모 (예: 실제 장소/사건)" data-sv-memo="${s.id}" value="${esc(memo)}">
+              <button type="button" class="btn sm" data-topic-jump="${s.id}">▶ 이 주제 질문</button>
+            </div>
+          </div>
+        </div>
+      </div>`;
+    }).join("");
+  }
+
+  /* ───── 자료실 ───── */
+  function renderCheckpoints() {
+    const box = document.getElementById("checkpointList");
+    if (!box) return;
+    box.innerHTML = D.checkpoints.map((c) => `<div class="checkpoint-row"><span class="cp-by">${esc(c.by)}</span><span>${esc(c.text)}</span></div>`).join("");
+  }
+
+  function renderResources() {
+    document.getElementById("validationTable").innerHTML = `<thead><tr><th>항목</th><th>기준 값</th></tr></thead><tbody>` +
+      D.validation.map((v) => `<tr><td>${esc(v.k)}</td><td class="mono">${esc(v.v)}</td></tr>`).join("") + `</tbody>`;
+    document.getElementById("validationChecks").innerHTML = D.implChecks.map((c) => `
+      <div class="impl-row"><span class="impl-status">${esc(c.status)}</span><span>${c.n}. ${esc(c.text)}</span></div>`).join("");
+  }
+
+  function syncVideoChecks() {
+    document.querySelectorAll("[data-vdone]").forEach((cb) => {
+      cb.checked = lsGet(K.vDone(cb.dataset.vdone)) === "1";
+    });
+  }
+
+  /* ───── 타이머 ───── */
+  function renderTimer() {
+    document.getElementById("timerDigits").textContent = fmtClock(timerSec);
+    document.getElementById("timerToggle").textContent = timerRunning ? "일시정지" : "시작";
+  }
+
+  /* ───── init & events ───── */
+  function renderAll() {
+    renderHeader();
+    renderStart();
+    renderTodayCard();
+    renderCalendar();
+    renderDay();
+    renderTypes();
+    renderCombo();
+    renderSurprise();
+    renderQuestions();
+    renderExternalMockLogs();
+    renderMockSets();
+    renderEval();
+    renderWeakness();
+    renderExamPrep();
+    renderSurvey();
+    renderCheckpoints();
+    renderResources();
+    renderTimer();
+    syncVideoChecks();
+  }
+
+  function clickHandler(e) {
+    const tabBtn = e.target.closest(".tab-btn");
+    if (tabBtn) { goTab(tabBtn.dataset.tab); return; }
+    const el = e.target.closest("[data-go-date],[data-jump-tab],[data-video-id],[data-practice],[data-combo],[data-note],[data-mock-start],[data-mock-open],[data-mock-review],[data-ref],[data-type-jump],[data-topic-jump],[data-act],[data-hint],[data-speak],[data-seqstatus],[data-seqnext],[data-err],[data-mkerr],[data-mock-diff],[data-ql]");
+    if (!el) return;
+    const d = el.dataset;
+
+    if (d.goDate) {
+      selectedDate = d.goDate;
+      sessionStorage.setItem("opic_ui_date", selectedDate);
+      goTab("schedule");
+      renderCalendar();
+      renderDay();
+      document.getElementById("dayDetail").scrollIntoView({ behavior: "smooth", block: "start" });
+      return;
+    }
+    if (d.jumpTab) {
+      goTab(d.jumpTab);
+      if (d.jumpScroll) {
+        setTimeout(() => {
+          const t = document.getElementById(d.jumpScroll);
+          if (t) t.closest(".card")?.scrollIntoView({ behavior: "smooth", block: "start" });
+        }, 50);
+      }
+      return;
+    }
+    if (d.videoId) { highlightVideo(d.videoId); return; }
+    if (d.practice) { openQuestion(d.practice); return; }
+    if (d.combo) {
+      const set = B.questions.filter((q) => q.combo === d.combo).sort((a, b) => a.id.localeCompare(b.id));
+      if (set.length) startSequence(set.map((q) => q.id), `${d.combo} 연속 연습`);
+      return;
+    }
+    if (d.note) {
+      goTab("combo");
+      const ta = document.querySelector(`[data-note-memo="${d.note}"]`);
+      if (ta) { ta.scrollIntoView({ behavior: "smooth", block: "center" }); ta.focus(); }
+      return;
+    }
+    if (d.mockStart) { startMock(d.mockStart); return; }
+    if (d.mockReview) { reviewMock(d.mockReview); return; }
+    if (d.mockOpen) { openExternalMock(d.mockOpen); return; }
+    if (d.ref) {
+      goTab("resources");
+      document.getElementById("resList").scrollIntoView({ behavior: "smooth", block: "start" });
+      return;
+    }
+    if (d.typeJump) {
+      if (d.typeJump === "T00") {
+        goTab("mock");
+        document.getElementById("mockSetCards").scrollIntoView({ behavior: "smooth", block: "start" });
+        return;
+      }
+      quickMode = "";
+      document.getElementById("qTypeFilter").value = d.typeJump;
+      document.getElementById("qTopicFilter").value = "ALL";
+      document.getElementById("qSrcFilter").value = "ALL";
+      document.getElementById("qStatusFilter").value = "ALL";
+      qShown = 24;
+      renderQuestions();
+      goTab("questions");
+      document.getElementById("qList").scrollIntoView({ behavior: "smooth", block: "start" });
+      return;
+    }
+    if (d.topicJump) {
+      quickMode = "";
+      document.getElementById("qTopicFilter").value = d.topicJump;
+      document.getElementById("qTypeFilter").value = "ALL";
+      document.getElementById("qSrcFilter").value = "ALL";
+      document.getElementById("qStatusFilter").value = "ALL";
+      qShown = 24;
+      renderQuestions();
+      goTab("questions");
+      document.getElementById("qList").scrollIntoView({ behavior: "smooth", block: "start" });
+      return;
+    }
+    if (d.hint) {
+      const h = document.getElementById(`hint_${d.hint}`) || document.getElementById("seqHint");
+      if (h) h.hidden = !h.hidden;
+      return;
+    }
+    if (d.speak) { speakEnglish(d.speak, el); return; }
+    if (d.act === "attempt") { bumpAttempt(d.q); return; }
+    if (d.seqstatus) {
+      setStatus(d.q, parseInt(d.seqstatus, 10));
+      renderSequence();
+      renderHeader();
+      renderWeakness();
+      return;
+    }
+    if (d.seqnext) {
+      if (!seq) return;
+      if (seq.idx === seq.ids.length - 1) {
+        document.getElementById("seqBox").innerHTML = `<div class="warn-box">연속 연습을 마쳤습니다. 마지막 질문을 다른 조건으로 한 번 더 말해 보세요. 완료 여부와 숙달 여부는 따로 기록합니다.</div>`;
+        seq = null;
+        return;
+      }
+      seq.idx += 1;
+      renderSequence();
+      return;
+    }
+    if (d.err) {
+      const qid = d.q;
+      const cur = getErrors(qid);
+      const next = cur.includes(d.err) ? cur.filter((x) => x !== d.err) : cur.concat(d.err);
+      lsSetJSON(K.qErr(qid), next);
+      const card = document.querySelector(`[data-qcard="${qid}"]`);
+      if (card) {
+        const fresh = document.createElement("div");
+        fresh.innerHTML = questionCard(QMAP.get(qid));
+        card.replaceWith(fresh.firstElementChild);
+      }
+      renderWeakness();
+      return;
+    }
+    if (d.mkerr) {
+      const key = K.mockAn(d.mid, d.mq);
+      const an = lsJSON(key, {});
+      const arr = Array.isArray(an.err) ? an.err : [];
+      an.err = arr.includes(d.mkerr) ? arr.filter((x) => x !== d.mkerr) : arr.concat(d.mkerr);
+      lsSetJSON(key, an);
+      el.classList.toggle("active");
+      return;
+    }
+    if (d.mockDiff) {
+      if (!mock) return;
+      mock.diff = d.mockDiff;
+      mock.diffDone = true;
+      document.getElementById("mockRunDiff").innerHTML = "";
+      renderMockQuestion();
+      return;
+    }
+    if (d.ql) {
+      lsSet(K.evalScore(d.ql), d.score === "0" ? "" : d.score);
+      renderEval();
+      return;
+    }
+  }
+
+  function openQuestion(qid) {
+    const q = QMAP.get(qid);
+    if (!q) return;
+    quickMode = "";
+    if (q.combo) { startSequence([qid], `${qid} 단일 연습`); return; }
+    document.getElementById("qSearch").value = qid;
+    document.getElementById("qTopicFilter").value = "ALL";
+    document.getElementById("qTypeFilter").value = "ALL";
+    document.getElementById("qSrcFilter").value = "ALL";
+    document.getElementById("qStatusFilter").value = "ALL";
+    qShown = 24;
+    renderQuestions();
+    goTab("questions");
+    const card = document.querySelector(`[data-qcard="${qid}"]`);
+    if (card) {
+      card.scrollIntoView({ behavior: "smooth", block: "center" });
+      card.classList.add("flash");
+      setTimeout(() => card.classList.remove("flash"), 1400);
+    }
+  }
+
+  function openExternalMock(mid) {
+    goTab("mock");
+    const idx = D.externalMocks.findIndex((m) => m.id === mid);
+    const details = document.querySelectorAll("#externalMockCards details");
+    if (details[idx]) {
+      details[idx].open = true;
+        details[idx].scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  }
+
+  function bumpAttempt(qid) {
+    const a = lsJSON(K.qAttempt(qid), {});
+    const n = (typeof a.n === "number" ? a.n : 0) + 1;
+    lsSetJSON(K.qAttempt(qid), { n, last: today });
+    if (getStatus(qid) < 1) setStatus(qid, 1);
+    renderHeader();
+    const card = document.querySelector(`[data-qcard="${qid}"]`);
+    if (card) {
+      const fresh = document.createElement("div");
+      fresh.innerHTML = questionCard(QMAP.get(qid));
+      card.replaceWith(fresh.firstElementChild);
+    }
+    renderWeakness();
+  }
+
+  function setStatus(qid, st) {
+    lsSet(K.qStatus(qid), String(st));
+    if (st >= 1 && lsGet(K.qDone(qid)) !== "1") lsSet(K.qDone(qid), "1");
+    renderHeader();
+  }
+
+  function changeHandler(e) {
+    const el = e.target;
+    const d = el.dataset;
+    if (d.task) {
+      lsSet(K.taskDone(d.task), el.checked ? "1" : "");
+      renderHeader(); renderCalendar(); renderTodayCard();
+      const item = el.closest(".task-item");
+      if (item) item.classList.toggle("checked", el.checked);
+      return;
+    }
+    if (d.sv) {
+      lsSet(K.surveyDone(d.sv), el.checked ? "1" : "");
+      renderHeader();
+      const item = el.closest(".task-item");
+      if (item) item.classList.toggle("checked", el.checked);
+      return;
+    }
+    if (d.vdone) {
+      lsSet(K.vDone(d.vdone), el.checked ? "1" : "");
+      document.querySelectorAll(`[data-vdone="${d.vdone}"]`).forEach((cb) => { cb.checked = el.checked; });
+      return;
+    }
+    if (d.qdone) {
+      lsSet(K.qDone(d.qdone), el.checked ? "1" : "");
+      if (!el.checked && getStatus(d.qdone) === 1 && !getAttempts(d.qdone)) lsSet(K.qStatus(d.qdone), "0");
+      renderHeader(); renderWeakness();
+      return;
+    }
+    if (d.qstatus) {
+      setStatus(d.qstatus, parseInt(el.value, 10));
+      renderWeakness();
+      return;
+    }
+    if (d.startcheck) { lsSet(K.startCheck(d.startcheck), el.checked ? "1" : ""); updateStartCount(); return; }
+    if (d.examprep) { lsSet(K.examPrep(d.examprep), el.checked ? "1" : ""); return; }
+    if (d.precheck) { lsSet(K.preCheck(d.precheck), el.checked ? "1" : ""); return; }
+    if (d.qafield) {
+      const key = K.qAn(d.qid);
+      const an = lsJSON(key, {});
+      an[d.qafield] = el.value;
+      lsSetJSON(key, an);
+      return;
+    }
+    if (d.mkfield) {
+      const key = K.mockAn(d.mid, d.mq);
+      const an = lsJSON(key, {});
+      an[d.mkfield] = el.value;
+      lsSetJSON(key, an);
+      return;
+    }
+    if (d.exfield) {
+      const key = K.mockLog(d.ex);
+      const cur = lsJSON(key, {});
+      cur[d.exfield] = el.value;
+      lsSetJSON(key, cur);
+      return;
+    }
+    const exMatch = el.id && el.id.match(/^(diff|res)_(EX0[12])$/);
+    if (exMatch) {
+      const id = exMatch[2];
+      const cur = lsJSON(K.exam(id), {});
+      cur.difficulty = document.getElementById(`diff_${id}`).value;
+      cur.result = document.getElementById(`res_${id}`).value;
+      cur.memo = document.getElementById(`memo_${id}`).value;
+      lsSetJSON(K.exam(id), cur);
+    }
+  }
+
+  function inputHandler(e) {
+    const el = e.target;
+    const d = el.dataset;
+    if (d.minTask) {
+      let v = parseInt(el.value, 10);
+      if (isNaN(v) || v < 0) v = "";
+      if (d.opt === "1") { if (v !== "" && v > 180) { v = 180; el.value = "180"; } lsSet(K.opt1225, v); }
+      else lsSet(K.taskMin(d.minTask), v);
+      renderHeader(); renderTodayCard();
+      return;
+    }
+    if (d.memoTask) { lsSet(K.taskMemo(d.memoTask), el.value); return; }
+    if (d.svMemo) { lsSet(K.surveyMemo(d.svMemo), el.value); return; }
+    if (d.qmemo) { lsSet(K.qMemo(d.qmemo), el.value); return; }
+    if (d.noteMemo) { lsSet(K.note(d.noteMemo), el.value); return; }
+    if (d.exfield) {
+      const key = K.mockLog(d.ex);
+      const cur = lsJSON(key, {});
+      cur[d.exfield] = el.value;
+      lsSetJSON(key, cur);
+      return;
+    }
+    const exMatch = el.id && el.id.match(/^(res|memo)_(EX0[12])$/);
+    if (exMatch) {
+      const id = exMatch[2];
+      const cur = lsJSON(K.exam(id), {});
+      cur.difficulty = document.getElementById(`diff_${id}`).value;
+      cur.result = document.getElementById(`res_${id}`).value;
+      cur.memo = document.getElementById(`memo_${id}`).value;
+      lsSetJSON(K.exam(id), cur);
+    }
+  }
+
+  /* =========================================================
+     GitHub 비밀(Secret) Gist 자동 동기화
+     - opic_gist_token 은 이 브라우저(localStorage)에만 저장하며
+       JSON 내보내기와 Gist 업로드 내용에는 절대 포함하지 않는다.
+     ========================================================= */
+  const GIST_FILE = "opic-ih-tracker-sync.json";
+  const GIST_API = "https://api.github.com";
+  const SYNC_META_KEYS = [K.gistToken, K.gistId, K.lastLocal, K.gistLastSync];
+  let suppressLocalTouch = 0;
+  let gistPushTimer = null;
+  let gistBusy = false;
+  let gistPushQueued = false;
+
+  function isSyncMetaKey(key) {
+    return SYNC_META_KEYS.indexOf(key) !== -1;
+  }
+
+  function markLocalUpdate(key) {
+    if (suppressLocalTouch > 0) return;
+    if (!key || key.indexOf("opic_") !== 0 || isSyncMetaKey(key)) return;
+    try { localStorage.setItem(K.lastLocal, new Date().toISOString()); } catch (_) {}
+    scheduleGistPush();
+  }
+
+  function timeVal(iso) {
+    if (!iso) return 0;
+    const t = Date.parse(iso);
+    return isNaN(t) ? 0 : t;
+  }
+
+  function fmtWhen(iso) {
+    if (!iso) return "-";
+    const t = Date.parse(iso);
+    if (isNaN(t)) return "-";
+    try {
+      return new Intl.DateTimeFormat("ko-KR", {
+        timeZone: "Asia/Seoul", month: "2-digit", day: "2-digit",
+        hour: "2-digit", minute: "2-digit", hour12: false
+      }).format(new Date(t));
+    } catch (_) {
+      return iso;
+    }
+  }
+
+  function trackedDataKeys() {
+    const keys = [];
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (!k || k.indexOf("opic_") !== 0) continue;
+        if (isSyncMetaKey(k)) continue;
+        keys.push(k);
+      }
+    } catch (_) {}
+    return keys;
+  }
+
+  function collectSyncData() {
+    const out = {};
+    trackedDataKeys().forEach((k) => {
+      try { out[k] = localStorage.getItem(k); } catch (_) {}
+    });
+    return out;
+  }
+
+  function buildPayload() {
+    const data = collectSyncData();
+    return {
+      app: "opic-ih-tracker-v4",
+      file: GIST_FILE,
+      syncedAt: new Date().toISOString(),
+      lastLocalUpdate: lsGet(K.lastLocal, "") || new Date().toISOString(),
+      keyCount: Object.keys(data).length,
+      data: data
+    };
+  }
+
+  async function ghApi(path, opts) {
+    const o = opts || {};
+    const token = o.token || lsGet(K.gistToken, "");
+    if (!token) { const e = new Error("NO_TOKEN"); throw e; }
+    const headers = {
+      "Accept": "application/vnd.github+json",
+      "Authorization": "Bearer " + token,
+      "X-GitHub-Api-Version": "2022-11-28"
+    };
+    const init = { method: o.method || "GET", headers: headers, cache: "no-store" };
+    if (o.body !== undefined) {
+      headers["Content-Type"] = "application/json";
+      init.body = JSON.stringify(o.body);
+    }
+    let res;
+    try {
+      res = await fetch(GIST_API + path, init);
+    } catch (_) {
+      const e = new Error("NETWORK");
+      throw e;
+    }
+    let body = null;
+    try { body = await res.json(); } catch (_) {}
+    if (!res.ok) {
+      const e = new Error("HTTP " + res.status);
+      e.status = res.status;
+      e.body = body;
+      throw e;
+    }
+    return body;
+  }
+
+  function describeGistError(err) {
+    if (!err) return "알 수 없는 오류가 발생했습니다.";
+    if (err.message === "NO_TOKEN") return "토큰이 없습니다. PAT를 입력하고 '연결 및 동기화'를 누르세요.";
+    if (err.message === "NETWORK") return "네트워크에 연결할 수 없습니다. 연결 상태를 확인하세요.";
+    if (err.message === "NO_GIST_ID") return "Gist ID를 확인할 수 없습니다.";
+    if (err.status === 401) return "토큰이 유효하지 않습니다(401). 토큰을 다시 발급해 입력하세요.";
+    if (err.status === 403) return "권한 또는 호출 한도 문제입니다(403). 토큰에 gist 권한이 있는지 확인하세요.";
+    if (err.status === 404) return "Gist를 찾을 수 없습니다(404). Gist ID와 gist 권한을 확인하세요.";
+    if (err.status === 422) return "요청 형식 오류입니다(422). Gist ID를 확인하세요.";
+    return "동기화 실패: " + err.message + (err.status ? " (HTTP " + err.status + ")" : "");
+  }
+
+  async function findGistWithSyncFile(token) {
+    for (let page = 1; page <= 4; page++) {
+      const list = await ghApi("/gists?per_page=100&page=" + page, { token: token });
+      if (!Array.isArray(list) || list.length === 0) return null;
+      for (let i = 0; i < list.length; i++) {
+        const g = list[i];
+        if (g && g.files && Object.prototype.hasOwnProperty.call(g.files, GIST_FILE)) return g;
+      }
+      if (list.length < 100) return null;
+    }
+    return null;
+  }
+
+  async function getGist(id, token) {
+    return ghApi("/gists/" + encodeURIComponent(id), { token: token });
+  }
+
+  async function readGistPayload(gist, token) {
+    if (!gist || !gist.files || !gist.files[GIST_FILE]) return null;
+    const f = gist.files[GIST_FILE];
+    let content = f.content;
+    if (f.truncated && f.raw_url) {
+      try {
+        const res = await fetch(f.raw_url, {
+          headers: { "Authorization": "Bearer " + (token || lsGet(K.gistToken, "")) },
+          cache: "no-store"
+        });
+        if (res.ok) content = await res.text();
+      } catch (_) {}
+    }
+    if (!content) return null;
+    try {
+      const p = JSON.parse(content);
+      return (p && typeof p === "object") ? p : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  async function createSyncGist(token) {
+    const files = {};
+    files[GIST_FILE] = { content: JSON.stringify(buildPayload(), null, 2) };
+    return ghApi("/gists", {
+      token: token,
+      method: "POST",
+      body: {
+        description: "OPIc IL→IH 학습트래커 v4 · 자동 동기화 (secret)",
+        "public": false,
+        files: files
+      }
+    });
+  }
+
+  async function patchSyncGist(id, token) {
+    const files = {};
+    files[GIST_FILE] = { content: JSON.stringify(buildPayload(), null, 2) };
+    return ghApi("/gists/" + encodeURIComponent(id), {
+      token: token,
+      method: "PATCH",
+      body: { files: files }
+    });
+  }
+
+  function applyRemotePayload(payload) {
+    const data = payload && payload.data && typeof payload.data === "object" ? payload.data : {};
+    const keys = Object.keys(data);
+    let n = 0;
+    suppressLocalTouch += 1;
+    try {
+      keys.forEach((k) => {
+        if (k.indexOf("opic_") !== 0 || isSyncMetaKey(k)) return;
+        lsSet(k, data[k]);
+        n += 1;
+      });
+      if (payload.lastLocalUpdate) lsSet(K.lastLocal, payload.lastLocalUpdate);
+    } finally {
+      suppressLocalTouch -= 1;
+    }
+    return n;
+  }
+
+  function setLastSync(iso) {
+    const safe = iso || new Date().toISOString();
+    suppressLocalTouch += 1;
+    try { lsSet(K.gistLastSync, safe); } finally { suppressLocalTouch -= 1; }
+    const el = document.getElementById("gistLastSync");
+    if (el) el.textContent = fmtWhen(safe);
+  }
+
+  function setGistStatus(kind, msg) {
+    const box = document.getElementById("gistStatus");
+    const text = document.getElementById("gistStatusText");
+    const statePill = document.getElementById("gistStatePill");
+    const pill = document.getElementById("syncPill");
+    const pillText = document.getElementById("syncPillText");
+    if (text && msg) text.textContent = msg;
+    if (box) {
+      box.classList.toggle("is-ok", kind === "ok");
+      box.classList.toggle("is-err", kind === "err");
+    }
+    if (statePill) {
+      statePill.textContent = kind === "busy" ? "동기화 중" : kind === "ok" ? "연결됨" : kind === "err" ? "오류" : "미연결";
+    }
+    if (pill) {
+      pill.classList.remove("is-ok", "is-busy", "is-err");
+      if (kind === "busy") pill.classList.add("is-busy");
+      else if (kind === "ok") pill.classList.add("is-ok");
+      else if (kind === "err") pill.classList.add("is-err");
+    }
+    if (pillText) {
+      if (kind === "busy") pillText.textContent = "☁️ 동기화 중…";
+      else if (kind === "ok") pillText.textContent = "☁️ Gist 연결됨";
+      else if (kind === "err") pillText.textContent = "⚠️ Gist 오류 · 눌러 확인";
+      else pillText.textContent = "☁️ Gist 미연결";
+    }
+  }
+
+  function renderGistUI() {
+    const token = lsGet(K.gistToken, "");
+    const id = lsGet(K.gistId, "");
+    const tokenInput = document.getElementById("gistToken");
+    const idInput = document.getElementById("gistIdInput");
+    const linkBox = document.getElementById("gistLinkBox");
+    const lastEl = document.getElementById("gistLastSync");
+    if (tokenInput && !tokenInput.value) {
+      tokenInput.placeholder = token ? "토큰 저장됨 · 바꾸려면 새 토큰 입력" : "ghp_... 또는 github_pat_...";
+    }
+    if (idInput && document.activeElement !== idInput) idInput.value = id || "";
+    if (linkBox) {
+      if (id) {
+        const url = "https://gist.github.com/" + id;
+        linkBox.innerHTML = '<a class="ref-link" href="' + esc(url) + '" target="_blank" rel="noopener">' + esc(id.slice(0, 8)) + "…</a>";
+      } else {
+        linkBox.textContent = "-";
+      }
+    }
+    if (lastEl) lastEl.textContent = fmtWhen(lsGet(K.gistLastSync, ""));
+    const pill = document.getElementById("syncPill");
+    const pillBusy = pill ? pill.classList.contains("is-busy") : false;
+    const pillErr = pill ? pill.classList.contains("is-err") : false;
+    if (pill && !pillBusy && !pillErr) {
+      pill.classList.toggle("is-ok", !!(token && id));
+      const t = document.getElementById("syncPillText");
+      if (t) t.textContent = (token && id) ? "☁️ Gist 연결됨" : "☁️ Gist 미연결";
+    }
+    const statePill = document.getElementById("gistStatePill");
+    if (statePill && !pillBusy && !pillErr) {
+      statePill.textContent = (token && id) ? "연결됨" : "미연결";
+    }
+  }
+
+  async function gistConnect() {
+    const tokenInput = document.getElementById("gistToken");
+    const idInput = document.getElementById("gistIdInput");
+    const typedToken = tokenInput ? tokenInput.value.trim() : "";
+    const typedId = idInput ? idInput.value.trim() : "";
+    const token = typedToken || lsGet(K.gistToken, "");
+    if (!token) { setGistStatus("err", "PAT 토큰을 입력하세요. (gist 권한만 필요합니다)"); return; }
+    if (gistBusy) return;
+    gistBusy = true;
+    setGistStatus("busy", "연결 확인 중…");
+    try {
+      let gist = null;
+      let created = false;
+      if (typedId) {
+        gist = await getGist(typedId, token);
+      } else {
+        gist = await findGistWithSyncFile(token);
+        if (!gist) {
+          gist = await createSyncGist(token);
+          created = true;
+        }
+      }
+      const id = (gist && gist.id) ? gist.id : typedId;
+      if (!id) throw new Error("NO_GIST_ID");
+      suppressLocalTouch += 1;
+      try {
+        lsSet(K.gistToken, token);
+        lsSet(K.gistId, id);
+      } finally {
+        suppressLocalTouch -= 1;
+      }
+      if (tokenInput) tokenInput.value = "";
+      if (idInput) idInput.value = id;
+
+      if (created) {
+        setLastSync(new Date().toISOString());
+        setGistStatus("ok", "새 비공개 Gist를 만들고 현재 기록을 올렸습니다.");
+      } else {
+        const payload = await readGistPayload(gist, token);
+        const localCount = trackedDataKeys().length;
+        const rTime = payload ? timeVal(payload.lastLocalUpdate || payload.syncedAt) : 0;
+        const lTime = timeVal(lsGet(K.lastLocal, ""));
+        if (payload && (localCount === 0 || rTime > lTime + 1000)) {
+          const n = applyRemotePayload(payload);
+          renderAll();
+          setLastSync(payload.syncedAt || new Date().toISOString());
+          setGistStatus("ok", "Gist에서 " + n + "개 항목을 불러왔습니다.");
+        } else if (payload && lTime > rTime + 1000) {
+          await patchSyncGist(id, token);
+          setLastSync(new Date().toISOString());
+          setGistStatus("ok", "이 기기 기록이 더 최신이라 Gist에 저장했습니다.");
+        } else if (payload) {
+          setLastSync(payload.syncedAt || lsGet(K.gistLastSync, ""));
+          setGistStatus("ok", "연결됨 · 이미 최신 상태입니다.");
+        } else {
+          await patchSyncGist(id, token);
+          setLastSync(new Date().toISOString());
+          setGistStatus("ok", "Gist에 동기화 파일을 만들고 기록을 올렸습니다.");
+        }
+      }
+      renderGistUI();
+    } catch (err) {
+      setGistStatus("err", describeGistError(err));
+    } finally {
+      gistBusy = false;
+    }
+  }
+
+  async function gistPull(silent) {
+    const token = lsGet(K.gistToken, "");
+    const id = lsGet(K.gistId, "");
+    if (!token || !id) { if (!silent) setGistStatus("err", "먼저 토큰으로 연결하세요."); return; }
+    if (gistBusy) return;
+    gistBusy = true;
+    if (!silent) setGistStatus("busy", "불러오는 중…");
+    try {
+      const gist = await getGist(id, token);
+      const payload = await readGistPayload(gist, token);
+      if (!payload) {
+        setGistStatus("err", "Gist에 동기화 파일이 없습니다. '지금 저장'을 누르면 새로 만듭니다.");
+        return;
+      }
+      const n = applyRemotePayload(payload);
+      renderAll();
+      setLastSync(payload.syncedAt || new Date().toISOString());
+      setGistStatus("ok", "Gist에서 " + n + "개 항목을 불러왔습니다.");
+    } catch (err) {
+      setGistStatus("err", describeGistError(err));
+    } finally {
+      gistBusy = false;
+    }
+  }
+
+  async function gistPush(background) {
+    const token = lsGet(K.gistToken, "");
+    const id = lsGet(K.gistId, "");
+    if (!token || !id) { if (!background) setGistStatus("err", "먼저 토큰으로 연결하세요."); return; }
+    if (gistBusy) { gistPushQueued = true; return; }
+    gistBusy = true;
+    if (!background) setGistStatus("busy", "저장 중…");
+    try {
+      await patchSyncGist(id, token);
+      setLastSync(new Date().toISOString());
+      setGistStatus("ok", background ? "자동 저장 완료" : "Gist에 저장했습니다.");
+    } catch (err) {
+      setGistStatus("err", describeGistError(err));
+    } finally {
+      gistBusy = false;
+      if (gistPushQueued) {
+        gistPushQueued = false;
+        scheduleGistPush();
+      }
+    }
+  }
+
+  function scheduleGistPush() {
+    if (!lsGet(K.gistToken, "") || !lsGet(K.gistId, "")) return;
+    if (gistPushTimer) clearTimeout(gistPushTimer);
+    gistPushTimer = setTimeout(() => {
+      gistPushTimer = null;
+      gistPush(true);
+    }, 1500);
+  }
+
+  function gistDisconnect() {
+    if (!lsGet(K.gistToken, "") && !lsGet(K.gistId, "")) {
+      setGistStatus("err", "이미 연결되어 있지 않습니다.");
+      return;
+    }
+    const ok = window.confirm("이 브라우저에서만 연결을 해제합니다.\n토큰과 Gist ID를 지우고 자동 동기화를 멈춥니다.\nGist에 저장된 기록은 그대로 남습니다.\n\n계속할까요?");
+    if (!ok) return;
+    if (gistPushTimer) { clearTimeout(gistPushTimer); gistPushTimer = null; }
+    suppressLocalTouch += 1;
+    try {
+      lsSet(K.gistToken, "");
+      lsSet(K.gistId, "");
+      lsSet(K.gistLastSync, "");
+    } finally {
+      suppressLocalTouch -= 1;
+    }
+    const tokenInput = document.getElementById("gistToken");
+    const idInput = document.getElementById("gistIdInput");
+    if (tokenInput) tokenInput.value = "";
+    if (idInput) idInput.value = "";
+    setGistStatus("idle", "연결을 해제했습니다. 학습 기록은 이 기기에 그대로 있습니다.");
+    renderGistUI();
+  }
+
+  async function gistAutoSync() {
+    renderGistUI();
+    const token = lsGet(K.gistToken, "");
+    if (!token) return;
+    let id = lsGet(K.gistId, "");
+    if (!id) {
+      try {
+        const found = await findGistWithSyncFile(token);
+        if (found && found.id) {
+          suppressLocalTouch += 1;
+          try { lsSet(K.gistId, found.id); } finally { suppressLocalTouch -= 1; }
+          id = found.id;
+        }
+      } catch (err) {
+        setGistStatus("err", describeGistError(err));
+        return;
+      }
+      if (!id) {
+        setGistStatus("idle", "Gist ID가 없습니다. '연결 및 동기화'를 눌러 주세요.");
+        return;
+      }
+    }
+    setGistStatus("busy", "Gist 확인 중…");
+    try {
+      const gist = await getGist(id, token);
+      const payload = await readGistPayload(gist, token);
+      const localCount = trackedDataKeys().length;
+      if (!payload) {
+        await patchSyncGist(id, token);
+        setLastSync(new Date().toISOString());
+        setGistStatus("ok", "Gist에 기록을 올렸습니다.");
+        renderGistUI();
+        return;
+      }
+      const rTime = timeVal(payload.lastLocalUpdate || payload.syncedAt);
+      const lTime = timeVal(lsGet(K.lastLocal, ""));
+      if (localCount === 0 || rTime > lTime + 1000) {
+        const n = applyRemotePayload(payload);
+        renderAll();
+        setLastSync(payload.syncedAt || new Date().toISOString());
+        setGistStatus("ok", "Gist의 최신 기록 " + n + "개를 불러왔습니다.");
+      } else if (lTime > rTime + 1000) {
+        await patchSyncGist(id, token);
+        setLastSync(new Date().toISOString());
+        setGistStatus("ok", "이 기기 기록을 Gist에 저장했습니다.");
+      } else {
+        setLastSync(payload.syncedAt || lsGet(K.gistLastSync, ""));
+        setGistStatus("ok", "Gist와 같은 상태입니다.");
+      }
+    } catch (err) {
+      setGistStatus("err", describeGistError(err));
+    }
+    renderGistUI();
+  }
+
+  function initGistSync() {
+    const connectBtn = document.getElementById("gistConnect");
+    if (connectBtn) connectBtn.addEventListener("click", gistConnect);
+    const pullBtn = document.getElementById("gistPull");
+    if (pullBtn) pullBtn.addEventListener("click", () => gistPull(false));
+    const pushBtn = document.getElementById("gistPush");
+    if (pushBtn) pushBtn.addEventListener("click", () => gistPush(false));
+    const disBtn = document.getElementById("gistDisconnect");
+    if (disBtn) disBtn.addEventListener("click", gistDisconnect);
+    const pill = document.getElementById("syncPill");
+    if (pill) pill.addEventListener("click", () => {
+      goTab("resources");
+      const card = document.getElementById("gistSyncCard");
+      if (card) card.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+    const tokenInput = document.getElementById("gistToken");
+    if (tokenInput) tokenInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") { e.preventDefault(); gistConnect(); }
+    });
+    renderGistUI();
+    if (lsGet(K.gistToken, "")) gistAutoSync();
+  }
+
+  function setupStaticHandlers() {
+    document.getElementById("btnStartGuide").addEventListener("click", () => {
+      document.getElementById("guideBox").scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+    document.getElementById("btnStartToday").addEventListener("click", () => {
+      if (dates.includes(today)) {
+        selectedDate = today;
+        sessionStorage.setItem("opic_ui_date", selectedDate);
+        renderCalendar();
+        renderDay();
+      }
+      goTab("schedule");
+      document.getElementById("dayDetail").scrollIntoView({ behavior: "auto", block: "start" });
+    });
+
+    document.getElementById("fabSchedule").addEventListener("click", () => {
+      goTab("schedule");
+      document.getElementById("todayCard").scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+
+    document.getElementById("surveyGroupFilter").addEventListener("change", renderSurvey);
+    document.getElementById("qTopicFilter").addEventListener("change", () => { quickMode = ""; qShown = 24; renderQuestions(); });
+    document.getElementById("qTypeFilter").addEventListener("change", () => { quickMode = ""; qShown = 24; renderQuestions(); });
+    document.getElementById("qSrcFilter").addEventListener("change", () => { quickMode = ""; qShown = 24; renderQuestions(); });
+    document.getElementById("qStatusFilter").addEventListener("change", () => { quickMode = ""; qShown = 24; renderQuestions(); });
+    document.getElementById("qSearch").addEventListener("input", () => { quickMode = ""; qShown = 24; renderQuestions(); });
+    document.getElementById("btnMoreQ").addEventListener("click", () => { qShown += 24; renderQuestions(); });
+    document.getElementById("btnRandomQ").addEventListener("click", () => {
+      const idx = Math.floor(Math.random() * B.questions.length);
+      randomQId = B.questions[idx].id;
+      renderQuestions();
+      document.getElementById("randomQBox").scrollIntoView({ behavior: "smooth", block: "center" });
+    });
+    document.querySelectorAll("[data-quick]").forEach((b) => b.addEventListener("click", () => {
+      const v = b.dataset.quick;
+      quickMode = v === "today" ? "today" : "";
+      document.getElementById("qTopicFilter").value = "ALL";
+      document.getElementById("qTypeFilter").value = v === "weak" ? "T03" : "ALL";
+      document.getElementById("qSrcFilter").value = v === "role" ? "RP" : v === "surprise" ? "U" : "ALL";
+      document.getElementById("qStatusFilter").value = "ALL";
+      document.getElementById("qSearch").value = "";
+      qShown = 24;
+      renderQuestions();
+    }));
+    document.getElementById("seqClose").addEventListener("click", () => {
+      document.getElementById("seqCard").style.display = "none";
+      seq = null;
+    });
+
+    document.getElementById("mockListen").addEventListener("click", (e) => {
+      if (!mock) return;
+      const set = MOCKMAP[mock.mid];
+      const q = set.questions[mock.idx];
+      if (mock.listens >= 2) return;
+      const ok = speakEnglish(q.q, null);
+      if (!ok) { e.target.textContent = "음성 미지원 · 텍스트로 진행"; e.target.disabled = true; return; }
+      mock.listens += 1;
+      e.target.textContent = `🔊 듣기 (${mock.listens}/2)`;
+      if (mock.listens >= 2) e.target.disabled = true;
+    });
+    document.getElementById("mockNext").addEventListener("click", nextMock);
+    document.getElementById("mockFinish").addEventListener("click", () => finishMock(false));
+    document.getElementById("mockRunQuit").addEventListener("click", () => {
+      if (mockTicker) { clearInterval(mockTicker); mockTicker = null; }
+      mock = null;
+      document.getElementById("mockRunnerCard").style.display = "none";
+    });
+
+    document.getElementById("timerToggle").addEventListener("click", () => {
+      if (timerRunning) {
+        clearInterval(timerHandle);
+        timerRunning = false;
+      } else {
+        timerRunning = true;
+        timerHandle = setInterval(() => {
+          if (timerSec > 0) { timerSec -= 1; renderTimer(); }
+          else { clearInterval(timerHandle); timerRunning = false; renderTimer(); }
+        }, 1000);
+      }
+      renderTimer();
+    });
+    document.getElementById("timerReset40").addEventListener("click", () => {
+      clearInterval(timerHandle); timerRunning = false; timerSec = 40 * 60; renderTimer();
+    });
+    document.getElementById("timerReset25").addEventListener("click", () => {
+      clearInterval(timerHandle); timerRunning = false; timerSec = 25 * 60; renderTimer();
+    });
+
+    ["EX01", "EX02"].forEach((exId) => {
+      document.getElementById(`diff_${exId}`).addEventListener("change", () => {
+        const cur = lsJSON(K.exam(exId), {});
+        cur.difficulty = document.getElementById(`diff_${exId}`).value;
+        cur.result = document.getElementById(`res_${exId}`).value;
+        cur.memo = document.getElementById(`memo_${exId}`).value;
+        lsSetJSON(K.exam(exId), cur);
+      });
+    });
+
+    document.getElementById("btnExport").addEventListener("click", () => {
+      const dump = {};
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && k.indexOf("opic_") === 0 && k !== K.gistToken) dump[k] = localStorage.getItem(k);
+      }
+      const blob = new Blob([JSON.stringify(dump, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `opic-ih-backup-${today}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    });
+
+    document.getElementById("fileImport").addEventListener("change", (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          const obj = JSON.parse(reader.result);
+          Object.keys(obj).forEach((k) => { if (k.indexOf("opic_") === 0 && k !== K.gistToken) lsSet(k, obj[k]); });
+          document.getElementById("backupMsg").textContent = "✅ 백업 데이터를 불러왔습니다. 새 키는 기본값으로 표시됩니다.";
+          renderAll();
+        } catch (_) {
+          document.getElementById("backupMsg").textContent = "⚠️ 올바른 JSON 백업 파일이 아닙니다.";
+        }
+      };
+      reader.readAsText(file);
+    });
+
+    const resetBox = document.getElementById("resetConfirmBox");
+    document.getElementById("btnResetAsk").addEventListener("click", () => { resetBox.style.display = "block"; });
+    document.getElementById("btnResetCancel").addEventListener("click", () => { resetBox.style.display = "none"; });
+    document.getElementById("btnResetConfirm").addEventListener("click", () => {
+      const keys = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && k.indexOf("opic_") === 0 && !isSyncMetaKey(k)) keys.push(k);
+      }
+      if (gistPushTimer) { clearTimeout(gistPushTimer); gistPushTimer = null; }
+      suppressLocalTouch += 1;
+      try { keys.forEach((k) => localStorage.removeItem(k)); } finally { suppressLocalTouch -= 1; }
+      resetBox.style.display = "none";
+      const gistLinked = !!(lsGet(K.gistToken, "") && lsGet(K.gistId, ""));
+      document.getElementById("backupMsg").textContent = gistLinked
+        ? "로컬 기록을 초기화했습니다. Gist에는 이전 기록이 남아 있습니다 — 복원하려면 '지금 불러오기', 덮어쓰려면 '지금 저장'."
+        : "초기화되었습니다.";
+      renderAll();
+    });
+  }
+
+  document.addEventListener("click", clickHandler);
+  document.addEventListener("change", changeHandler);
+  document.addEventListener("input", inputHandler);
+
+  setupStaticHandlers();
+  initGistSync();
+  buildQuestionFilters();
+  applyTab();
+  renderAll();
+})();
