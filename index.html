@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>OPIc IL→IH 학습트래커 v4</title>
-  <link rel="stylesheet" href="style.css?v=20261206c">
+  <link rel="stylesheet" href="style.css?v=20261206d">
 </head>
 <body>
   <div class="app">
@@ -76,16 +76,17 @@
       <nav class="tabs" role="tablist">
         <button type="button" class="tab-btn" data-tab="start">🚀 처음 시작</button>
         <button type="button" class="tab-btn" data-tab="schedule">📅 오늘·일정</button>
+        <button type="button" class="tab-btn" data-tab="expressions">📖 답변구조·표현</button>
         <button type="button" class="tab-btn" data-tab="types">🧩 문제 유형</button>
         <button type="button" class="tab-btn" data-tab="combo">🎯 주제 콤보</button>
         <button type="button" class="tab-btn" data-tab="surprise">🌀 돌발·롤플레이</button>
         <button type="button" class="tab-btn" data-tab="questions">💬 질문 연습</button>
-        <button type="button" class="tab-btn" data-tab="expressions">📖 답변구조·표현</button>
         <button type="button" class="tab-btn" data-tab="mock">⏱️ 모의고사</button>
         <button type="button" class="tab-btn" data-tab="weakness">🩺 취약점</button>
         <button type="button" class="tab-btn" data-tab="examprep">🎫 시험 준비</button>
         <button type="button" class="tab-btn" data-tab="survey">🗂️ 서베이</button>
         <button type="button" class="tab-btn" data-tab="resources">📚 자료실</button>
+        <button type="button" class="tab-btn" data-tab="memo">📝 메모</button>
         <button type="button" class="tab-btn" data-tab="sync">☁️ 연동·백업</button>
       </nav>
     </div>
@@ -772,6 +773,20 @@
       </div>
     </section>
 
+    <!-- ========== 메모 ========== -->
+    <section class="panel" id="panel_memo">
+      <div class="card">
+        <div class="card-title"><span>📝 자유 메모장</span><span class="pill" id="freeMemoCount">0자</span></div>
+        <p class="card-sub">단어, 스크립트 초안, 자주 틀리는 표현 등 무엇이든 자유롭게 적어두세요. 자동 저장되며 Gist 연동 시 PC·폰에서 함께 동기화됩니다.</p>
+        <textarea id="freeMemoInput" class="input full free-memo-area" placeholder="여기에 자유롭게 메모하세요..."></textarea>
+        <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:10px;">
+          <button type="button" class="btn sm" id="btnFreeMemoCopy">📋 전체 복사</button>
+          <button type="button" class="btn sm danger" id="btnFreeMemoClear">🗑️ 비우기</button>
+          <span class="muted" id="freeMemoMsg" style="font-size:12.5px;"></span>
+        </div>
+      </div>
+    </section>
+
     <!-- ========== 연동·백업 ========== -->
     <section class="panel" id="panel_sync">
       <div class="card gist-card" id="gistSyncCard">
@@ -853,8 +868,8 @@
 
   <button type="button" class="fab-schedule" id="fabSchedule">📅 일정</button>
 
-  <script src="data.js?v=20261206c"></script>
-  <script src="bank.js?v=20261206c"></script>
-  <script src="app.js?v=20261206c"></script>
+  <script src="data.js?v=20261206d"></script>
+  <script src="bank.js?v=20261206d"></script>
+  <script src="app.js?v=20261206d"></script>
 </body>
 </html>
