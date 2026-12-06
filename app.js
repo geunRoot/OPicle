@@ -2008,6 +2008,17 @@
     });
     renderGistUI();
     if (lsGet(K.gistToken, "")) gistAutoSync();
+    let lastFocusSync = Date.now();
+    function maybeSyncOnReturn() {
+      if (document.hidden) return;
+      if (!lsGet(K.gistToken, "") || gistBusy || gistPushTimer) return;
+      const now = Date.now();
+      if (now - lastFocusSync < 3000) return;
+      lastFocusSync = now;
+      gistAutoSync();
+    }
+    document.addEventListener("visibilitychange", maybeSyncOnReturn);
+    window.addEventListener("focus", maybeSyncOnReturn);
   }
 
   function setupStaticHandlers() {
