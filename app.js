@@ -2127,9 +2127,9 @@
       const v = b.dataset.quick;
       quickMode = v === "today" ? "today" : "";
       document.getElementById("qTopicFilter").value = "ALL";
-      document.getElementById("qTypeFilter").value = v === "weak" ? "T03" : "ALL";
+      document.getElementById("qTypeFilter").value = "ALL";
       document.getElementById("qSrcFilter").value = v === "role" ? "RP" : v === "surprise" ? "U" : "ALL";
-      document.getElementById("qStatusFilter").value = "ALL";
+      document.getElementById("qStatusFilter").value = v === "weak" ? "미숙" : "ALL";
       document.getElementById("qSearch").value = "";
       qShown = 24;
       renderQuestions();
