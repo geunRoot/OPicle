@@ -1700,6 +1700,30 @@
     return n;
   }
 
+  async function reconcileWithGist(payload, id, token) {
+    if (!payload) {
+      await patchSyncGist(id, token);
+      setLastSync(new Date().toISOString());
+      return "Gist에 동기화 파일을 만들고 기록을 올렸습니다.";
+    }
+    const localCount = trackedDataKeys().length;
+    const rTime = timeVal(payload.lastLocalUpdate || payload.syncedAt);
+    const lTime = timeVal(lsGet(K.lastLocal, ""));
+    if (localCount === 0 || rTime > lTime + 1000) {
+      const n = applyRemotePayload(payload);
+      renderAll();
+      setLastSync(payload.syncedAt || new Date().toISOString());
+      return "Gist에서 " + n + "개 항목을 불러왔습니다.";
+    }
+    if (lTime > rTime + 1000) {
+      await patchSyncGist(id, token);
+      setLastSync(new Date().toISOString());
+      return "이 기기 기록이 더 최신이라 Gist에 저장했습니다.";
+    }
+    setLastSync(payload.syncedAt || lsGet(K.gistLastSync, ""));
+    return "연결됨 · 이미 최신 상태입니다.";
+  }
+
   function setLastSync(iso) {
     const safe = iso || new Date().toISOString();
     suppressLocalTouch += 1;
@@ -1809,26 +1833,8 @@
         setGistStatus("ok", "새 비공개 Gist를 만들고 현재 기록을 올렸습니다.");
       } else {
         const payload = await readGistPayload(gist, token);
-        const localCount = trackedDataKeys().length;
-        const rTime = payload ? timeVal(payload.lastLocalUpdate || payload.syncedAt) : 0;
-        const lTime = timeVal(lsGet(K.lastLocal, ""));
-        if (payload && (localCount === 0 || rTime > lTime + 1000)) {
-          const n = applyRemotePayload(payload);
-          renderAll();
-          setLastSync(payload.syncedAt || new Date().toISOString());
-          setGistStatus("ok", "Gist에서 " + n + "개 항목을 불러왔습니다.");
-        } else if (payload && lTime > rTime + 1000) {
-          await patchSyncGist(id, token);
-          setLastSync(new Date().toISOString());
-          setGistStatus("ok", "이 기기 기록이 더 최신이라 Gist에 저장했습니다.");
-        } else if (payload) {
-          setLastSync(payload.syncedAt || lsGet(K.gistLastSync, ""));
-          setGistStatus("ok", "연결됨 · 이미 최신 상태입니다.");
-        } else {
-          await patchSyncGist(id, token);
-          setLastSync(new Date().toISOString());
-          setGistStatus("ok", "Gist에 동기화 파일을 만들고 기록을 올렸습니다.");
-        }
+        const message = await reconcileWithGist(payload, id, token);
+        setGistStatus("ok", message);
       }
       renderGistUI();
     } catch (err) {
@@ -1944,29 +1950,8 @@
     try {
       const gist = await getGist(id, token);
       const payload = await readGistPayload(gist, token);
-      const localCount = trackedDataKeys().length;
-      if (!payload) {
-        await patchSyncGist(id, token);
-        setLastSync(new Date().toISOString());
-        setGistStatus("ok", "Gist에 기록을 올렸습니다.");
-        renderGistUI();
-        return;
-      }
-      const rTime = timeVal(payload.lastLocalUpdate || payload.syncedAt);
-      const lTime = timeVal(lsGet(K.lastLocal, ""));
-      if (localCount === 0 || rTime > lTime + 1000) {
-        const n = applyRemotePayload(payload);
-        renderAll();
-        setLastSync(payload.syncedAt || new Date().toISOString());
-        setGistStatus("ok", "Gist의 최신 기록 " + n + "개를 불러왔습니다.");
-      } else if (lTime > rTime + 1000) {
-        await patchSyncGist(id, token);
-        setLastSync(new Date().toISOString());
-        setGistStatus("ok", "이 기기 기록을 Gist에 저장했습니다.");
-      } else {
-        setLastSync(payload.syncedAt || lsGet(K.gistLastSync, ""));
-        setGistStatus("ok", "Gist와 같은 상태입니다.");
-      }
+      const message = await reconcileWithGist(payload, id, token);
+      setGistStatus("ok", message);
     } catch (err) {
       setGistStatus("err", describeGistError(err));
     }
@@ -2098,7 +2083,7 @@
       const dump = {};
       for (let i = 0; i < localStorage.length; i++) {
         const k = localStorage.key(i);
-        if (k && k.indexOf("opic_") === 0 && k !== K.gistToken) dump[k] = localStorage.getItem(k);
+        if (k && k.indexOf("opic_") === 0 && !isSyncMetaKey(k)) dump[k] = localStorage.getItem(k);
       }
       const blob = new Blob([JSON.stringify(dump, null, 2)], { type: "application/json" });
       const url = URL.createObjectURL(blob);
@@ -2118,8 +2103,7 @@
       reader.onload = () => {
         try {
           const obj = JSON.parse(reader.result);
-          Object.keys(obj).forEach((k) => { if (k.indexOf("opic_") === 0 && k !== K.gistToken) lsSet(k, obj[k]); });
-          document.getElementById("backupMsg").textContent = "✅ 백업 데이터를 불러왔습니다. 새 키는 기본값으로 표시됩니다.";
+          Object.keys(obj).forEach((k) => { if (k.indexOf("opic_") === 0 && k !== K.gistToken) lsSet(k, obj[k]); });          document.getElementById("backupMsg").textContent = "✅ 백업 데이터를 불러왔습니다. 새 키는 기본값으로 표시됩니다.";
           renderAll();
         } catch (_) {
           document.getElementById("backupMsg").textContent = "⚠️ 올바른 JSON 백업 파일이 아닙니다.";
