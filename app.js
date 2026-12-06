@@ -246,6 +246,9 @@
     });
     const active = document.querySelector(".tab-btn.active");
     if (active) active.scrollIntoView({ behavior: "auto", inline: "center", block: "nearest" });
+    if (activeTab === "memo" && typeof resizeFreeMemo === "function") {
+      resizeFreeMemo();
+    }
   }
 
   /* ───── 시작 ───── */
@@ -1214,12 +1217,20 @@
   }
 
   /* ───── init & events ───── */
+  function resizeFreeMemo() {
+    const el = document.getElementById("freeMemoInput");
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = Math.max(280, el.scrollHeight + 4) + "px";
+  }
+
   function renderFreeMemo() {
     const el = document.getElementById("freeMemoInput");
     const cnt = document.getElementById("freeMemoCount");
     const val = lsGet(K.freeMemo, "");
     if (el && document.activeElement !== el) el.value = val;
     if (cnt) cnt.textContent = val.length.toLocaleString("ko-KR") + "자";
+    resizeFreeMemo();
   }
 
   function renderAll() {
@@ -2019,6 +2030,7 @@
         lsSet(K.freeMemo, fm.value);
         const cnt = document.getElementById("freeMemoCount");
         if (cnt) cnt.textContent = fm.value.length.toLocaleString("ko-KR") + "자";
+        resizeFreeMemo();
       };
       fm.addEventListener("input", saveMemo);
       fm.addEventListener("change", saveMemo);
