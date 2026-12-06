@@ -1717,6 +1717,12 @@
     let n = 0;
     suppressLocalTouch += 1;
     try {
+      trackedDataKeys().forEach((k) => {
+        if (!Object.prototype.hasOwnProperty.call(data, k)) {
+          try { localStorage.removeItem(k); } catch (_) {}
+          n += 1;
+        }
+      });
       keys.forEach((k) => {
         if (k.indexOf("opic_") !== 0 || isSyncMetaKey(k)) return;
         lsSet(k, data[k]);
@@ -2017,7 +2023,15 @@
       lastFocusSync = now;
       gistAutoSync();
     }
-    document.addEventListener("visibilitychange", maybeSyncOnReturn);
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden && gistPushTimer) {
+        clearTimeout(gistPushTimer);
+        gistPushTimer = null;
+        gistPush(true);
+      } else {
+        maybeSyncOnReturn();
+      }
+    });
     window.addEventListener("focus", maybeSyncOnReturn);
   }
 
