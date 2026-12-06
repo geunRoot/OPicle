@@ -729,11 +729,40 @@
 
     const sEl = document.getElementById("structList");
     if (sEl && D.answerStructures) {
-      sEl.innerHTML = D.answerStructures.map((s) => `<div class="expr-item"><strong>${esc(s.type)}</strong><span>${esc(s.flow)}</span></div>`).join("");
+      sEl.innerHTML = D.answerStructures.map((s, i) => `
+        <div class="type-card struct-card">
+          <div class="type-head">
+            <span class="pill accent">구조 ${i + 1}</span>
+            <strong>${esc(s.type)}</strong>
+          </div>
+          <div class="struct-flow">${esc(s.flow)}</div>
+        </div>
+      `).join("");
     }
     const eEl = document.getElementById("exprList");
     if (eEl && D.expressions) {
-      eEl.innerHTML = D.expressions.map((ex) => `<div class="expr-item"><strong>${esc(ex.fn)}</strong><span class="mono">${esc(ex.en)}</span><button type="button" class="btn sm" data-speak="${esc(ex.en)}">🔊</button></div>`).join("");
+      const groups = [
+        { title: "일상 · 묘사 · 이유", fns: ["일상 습관", "묘사", "선호", "이유"] },
+        { title: "과거 · 사건 · 문제 해결", fns: ["과거 습관", "과거 경험", "사건 순서", "돌발 상황", "문제", "해결", "결과"] },
+        { title: "비교 · 미래 · 롤플레이", fns: ["비교", "미래", "문의", "대안"] }
+      ];
+      eEl.innerHTML = groups.map((g) => {
+        const rows = D.expressions.filter((ex) => g.fns.includes(ex.fn));
+        return `<div class="expr-group">
+          <div class="expr-group-title">${esc(g.title)}</div>
+          <div class="expr-cards">
+            ${rows.map((ex) => `
+              <div class="rule-item expr-card">
+                <div class="expr-card-main">
+                  <span class="pill">${esc(ex.fn)}</span>
+                  <div class="expr-en">${esc(ex.en)}</div>
+                </div>
+                <button type="button" class="btn sm" data-speak="${esc(ex.en)}">🔊 듣기</button>
+              </div>
+            `).join("")}
+          </div>
+        </div>`;
+      }).join("");
     }
   }
 
