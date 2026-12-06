@@ -450,6 +450,11 @@ textarea.full {
   min-height: 70px;
   resize: vertical;
 }
+textarea.full[data-qmemo] {
+  min-height: 148px;
+  height: 148px;
+  line-height: 1.55;
+}
 
 /* Buttons */
 .btn {
