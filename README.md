@@ -2,8 +2,8 @@
 
 2026-12-05 ~ 12-26 OPIc 대비 학습 트래커입니다. 설치 없이 브라우저에서 바로 쓰고, 학습 기록은 이 브라우저(localStorage)에 저장됩니다.
 
-- **앱 주소**: https://geunroot.github.io/forpickle/
-- **저장소**: https://github.com/geunRoot/forpickle
+- **앱 주소**: https://geunroot.github.io/OPicle/
+- **저장소**: https://github.com/geunRoot/OPicle
 
 ## 무엇이 들어 있나
 
