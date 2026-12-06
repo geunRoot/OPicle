@@ -675,14 +675,12 @@
             <span class="pill accent">${esc(topicName(q.topicId))}</span>
             ${typeBadges(q)}
             <span class="pill st${st}">${esc(D.typeStatus[st])}</span>
-            ${attempts ? `<span class="pill">${attempts}회</span>` : ""}
           </div>
           <div class="q-en">${esc(q.q)}</div>
           <div class="ref-list">
             <button type="button" class="btn sm" data-speak="${esc(q.q)}">🔊 듣기</button>
             <button type="button" class="btn sm" data-hint="${q.id}">번역·힌트</button>
             ${["C", "U", "RP"].includes(q.src) && q.combo ? `<button type="button" class="btn sm" data-combo="${q.combo}">▶ ${q.combo} 연속</button>` : ""}
-            <button type="button" class="btn sm" data-act="attempt" data-q="${q.id}">＋시도</button>
           </div>
           <div class="hint-box" id="hint_${q.id}" hidden>
             ${q.ko ? `<p><strong>의도·키워드</strong> ${esc(q.ko)}</p>` : ""}
@@ -1099,12 +1097,12 @@
       });
       const top = Object.keys(errCount).sort((a, b) => errCount[b] - errCount[a])[0] || "-";
       return `<tr>
-        <td class="mono">${t.id}</td><td>${esc(t.ko)}</td><td class="mono">${first}</td><td class="mono">${retry}</td><td class="mono">${transfer}</td>
+        <td class="mono">${t.id}</td><td>${esc(t.ko)}</td><td class="mono">${first}</td><td class="mono">${transfer}</td>
         <td>${esc(last || "-")}</td><td class="mono">${esc(top)}</td>
         <td><button type="button" class="btn sm" data-type-jump="${t.id}">추천 질문</button></td>
       </tr>`;
     }).join("");
-    document.getElementById("typeStatusTable").innerHTML = `<thead><tr><th>유형</th><th>이름</th><th>첫 시도</th><th>재답변</th><th>변형 확인</th><th>마지막</th><th>주 오류</th><th>질문</th></tr></thead><tbody>${rows}</tbody>`;
+    document.getElementById("typeStatusTable").innerHTML = `<thead><tr><th>유형</th><th>이름</th><th>첫 시도</th><th>변형 확인</th><th>마지막</th><th>주 오류</th><th>질문</th></tr></thead><tbody>${rows}</tbody>`;
 
     document.getElementById("weaknessList").innerHTML = `
       <div class="ref-list" style="margin-bottom:8px;"><span class="muted">날짜 이동:</span><button type="button" class="btn sm" data-go-date="2026-12-22">12/22 취약 1</button><button type="button" class="btn sm" data-go-date="2026-12-23">12/23 취약 2</button></div>` +
