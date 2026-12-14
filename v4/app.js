@@ -1563,9 +1563,16 @@
     return SYNC_META_KEYS.indexOf(key) !== -1;
   }
 
+  // v5는 같은 origin(geunroot.github.io)에서 opic_v5_ 접두사를 쓴다.
+  // v4는 v4 키만 읽고·쓰고·지운다. v5 키(opic_v5_*)는 수집·업로드·삭제·초기화·내보내기 어디에서도 건드리지 않는다.
+  const V5_PREFIX = "opic_v5_";
+  function isV4Key(key) {
+    return typeof key === "string" && key.indexOf("opic_") === 0 && key.indexOf(V5_PREFIX) !== 0;
+  }
+
   function markLocalUpdate(key) {
     if (suppressLocalTouch > 0) return;
-    if (!key || key.indexOf("opic_") !== 0 || isSyncMetaKey(key)) return;
+    if (!isV4Key(key) || isSyncMetaKey(key)) return;
     try { localStorage.setItem(K.lastLocal, new Date().toISOString()); } catch (_) {}
     scheduleGistPush();
   }
@@ -1595,7 +1602,7 @@
     try {
       for (let i = 0; i < localStorage.length; i++) {
         const k = localStorage.key(i);
-        if (!k || k.indexOf("opic_") !== 0) continue;
+        if (!isV4Key(k)) continue;
         if (isSyncMetaKey(k)) continue;
         keys.push(k);
       }
@@ -1743,7 +1750,7 @@
         }
       });
       keys.forEach((k) => {
-        if (k.indexOf("opic_") !== 0 || isSyncMetaKey(k)) return;
+        if (!isV4Key(k) || isSyncMetaKey(k)) return;
         lsSet(k, data[k]);
         n += 1;
       });
@@ -2190,7 +2197,7 @@
       const dump = {};
       for (let i = 0; i < localStorage.length; i++) {
         const k = localStorage.key(i);
-        if (k && k.indexOf("opic_") === 0 && !isSyncMetaKey(k)) dump[k] = localStorage.getItem(k);
+        if (isV4Key(k) && !isSyncMetaKey(k)) dump[k] = localStorage.getItem(k);
       }
       const blob = new Blob([JSON.stringify(dump, null, 2)], { type: "application/json" });
       const url = URL.createObjectURL(blob);
@@ -2210,7 +2217,7 @@
       reader.onload = () => {
         try {
           const obj = JSON.parse(reader.result);
-          Object.keys(obj).forEach((k) => { if (k.indexOf("opic_") === 0 && k !== K.gistToken) lsSet(k, obj[k]); });          document.getElementById("backupMsg").textContent = "✅ 백업 데이터를 불러왔습니다. 새 키는 기본값으로 표시됩니다.";
+          Object.keys(obj).forEach((k) => { if (isV4Key(k) && k !== K.gistToken) lsSet(k, obj[k]); });          document.getElementById("backupMsg").textContent = "✅ 백업 데이터를 불러왔습니다. 새 키는 기본값으로 표시됩니다.";
           renderAll();
         } catch (_) {
           document.getElementById("backupMsg").textContent = "⚠️ 올바른 JSON 백업 파일이 아닙니다.";
@@ -2226,7 +2233,7 @@
       const keys = [];
       for (let i = 0; i < localStorage.length; i++) {
         const k = localStorage.key(i);
-        if (k && k.indexOf("opic_") === 0 && !isSyncMetaKey(k)) keys.push(k);
+        if (isV4Key(k) && !isSyncMetaKey(k)) keys.push(k);
       }
       if (gistPushTimer) { clearTimeout(gistPushTimer); gistPushTimer = null; }
       suppressLocalTouch += 1;
