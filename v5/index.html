@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>OPIc IL→AL 학습트래커 v5</title>
-  <link rel="stylesheet" href="style.css?v=20261214a">
+  <link rel="stylesheet" href="style.css?v=20261225c">
 </head>
 <body>
   <div class="app">
@@ -13,19 +13,9 @@
         <div>
           <span class="brand-badge">🎙️ OPIc 집중 로드맵 · IL → AL · v5</span>
           <h1>OPIc IL→AL 학습트래커 v5</h1>
-          <p class="hero-sub">2026-12-05 ~ 12-26 · 기본 35시간(최대 38시간) · 22일(20학습일+2시험일) · 46+1과제 · 활성 연습 160문항(기본 132 + AL 심화 28) + 자체 모의고사 60문항 = 총 220문항</p>
+          <p class="hero-sub">2026-12-05 ~ 12-26 · 기본 35시간(최대 38시간) · 22일(20학습일+2시험일) · 46+1과제 · 활성 연습 165문항(기본 137 + AL 심화 28) + 자체 모의고사 60문항 = 총 225문항</p>
         </div>
         <div class="hero-side">
-          <div class="dday-row">
-            <div class="dday-pill">
-              <span class="k">1차 (12/20)</span>
-              <span class="v" id="dday1">-</span>
-            </div>
-            <div class="dday-pill">
-              <span class="k">2차 (12/26)</span>
-              <span class="v" id="dday2">-</span>
-            </div>
-          </div>
           <button type="button" class="sync-pill" id="syncPill" title="GitHub 비공개 Gist 동기화 상태 · 눌러서 설정 열기">
             <span class="sync-dot" id="syncDot"></span>
             <span id="syncPillText">☁️ Gist 미연결</span>
@@ -46,8 +36,8 @@
           <div class="sub" id="statActualSub">약 0.0시간</div>
         </div>
         <div class="stat-box">
-          <div class="label">서베이 완료 (14주제)</div>
-          <div class="val" id="statSurvey">0 / 14</div>
+          <div class="label">서베이 완료 (15주제)</div>
+          <div class="val" id="statSurvey">0 / 15</div>
           <div class="sub" id="statSurveySub">주제 완료율 0%</div>
           <div class="progress-track"><div class="progress-fill" id="surveyBar" style="width:0%"></div></div>
         </div>
@@ -58,15 +48,15 @@
           <div class="progress-track"><div class="progress-fill" id="typeBar" style="width:0%"></div></div>
         </div>
         <div class="stat-box">
-          <div class="label">콤보 변형 확인 (56칸)</div>
-          <div class="val" id="statCombo">0 / 56</div>
-          <div class="sub" id="statComboSub">14주제 × 4유형</div>
+          <div class="label">콤보 변형 확인 (60칸)</div>
+          <div class="val" id="statCombo">0 / 60</div>
+          <div class="sub" id="statComboSub">15주제 × 4유형</div>
           <div class="progress-track"><div class="progress-fill" id="comboBar" style="width:0%"></div></div>
         </div>
         <div class="stat-box">
           <div class="label">질문 연습 완료</div>
-          <div class="val" id="statQ">0 / 132</div>
-          <div class="sub" id="statQSub">기본 132 + AL 심화 0 / 28</div>
+          <div class="val" id="statQ">0 / 137</div>
+          <div class="sub" id="statQSub">기본 137 + AL 심화 0 / 28</div>
         </div>
       </div>
       <p class="muted hero-note">계획 진도·실제 시간·주제 완료·유형 시도·콤보 상태는 서로 섞지 않고 각각 표시합니다. 평가하지 않은 항목은 실패가 아니라 미평가입니다.</p>
@@ -75,7 +65,8 @@
     <div class="tabs-wrap">
       <nav class="tabs" role="tablist">
         <button type="button" class="tab-btn" data-tab="start">🚀 처음 시작</button>
-        <button type="button" class="tab-btn" data-tab="schedule">📅 오늘·일정</button>
+        <button type="button" class="tab-btn" data-tab="schedule">🗓️ 학습 코스</button>
+        <button type="button" class="tab-btn" data-tab="videos">🎬 교육 영상</button>
         <button type="button" class="tab-btn" data-tab="expressions">📖 답변구조·표현</button>
         <button type="button" class="tab-btn" data-tab="types">🧩 문제 유형</button>
         <button type="button" class="tab-btn" data-tab="combo">🎯 주제 콤보</button>
@@ -189,31 +180,30 @@
         <div class="rule-list">
           <div class="rule-item"><strong>서베이 변경</strong> 12/14 확정 서베이를 반영했습니다. S03 해변 가기, S04 리얼리티 쇼 시청, S05 요리 관련 프로그램 시청, S09 헬스, S12 요리하기가 새 학습 주제입니다.</div>
           <div class="rule-item"><strong>자체 교재 우선</strong> 20절 일별 실행 순서와 19절 자체 제작 콤보가 우선입니다. 외부 자료는 보완용이며, 링크가 열리지 않아도 18~21절 자체 교재와 M01~M04로 학습이 완결됩니다.</div>
-          <div class="rule-item"><strong>160문항 통합</strong> 기존 37문항 + 19절 95문항 = 기본 132문항, 여기에 AL 심화 28문항을 별도 풀로 두어 활성 연습 160문항입니다. 평가용 M01~M04 60문항은 일반 랜덤 풀에 섞지 않습니다.</div>
+          <div class="rule-item"><strong>165문항 통합</strong> 기존 38문항 + 19절 99문항 = 기본 137문항, 여기에 AL 심화 28문항을 별도 풀로 두어 활성 연습 165문항입니다. 평가용 M01~M04 60문항은 일반 랜덤 풀에 섞지 않습니다.</div>
           <div class="rule-item"><strong>평가일 택1</strong> E01~E04와 M01~M04는 같은 평가일의 대체 선택지입니다. 둘을 함께 실시하도록 40분을 중복 배정하지 않습니다.</div>
           <div class="rule-item"><strong>기록 보존</strong> v4 백업을 가져오면 의미가 바뀐 주제·문항·과제의 완료 상태는 새 항목에 덮어쓰지 않고 archivedV4에 보존합니다. 실제 학습시간은 지우지 않고 이어받습니다.</div>
         </div>
       </div>
     </section>
 
-    <!-- ========== 오늘·일정 ========== -->
+    <!-- ========== 학습 코스 (Day 1~22) ========== -->
     <section class="panel" id="panel_schedule">
       <div class="card today-card" id="todayCard"></div>
       <div class="card">
         <div class="card-title">
-          <span>22일 일정 (12/05 ~ 12/26)</span>
-          <span class="muted">날짜를 눌러 세부 과제를 확인하세요</span>
+          <span>22일 학습 코스 (Day 1 ~ Day 22)</span>
+          <span class="muted">Day를 눌러 세부 과제와 연습 문항을 확인하세요</span>
         </div>
         <div class="cal-grid" id="calGrid"></div>
         <div class="legend-row">
           <span class="legend"><i class="dot done"></i>완료</span>
-          <span class="legend"><i class="dot exam"></i>시험일</span>
-          <span class="legend"><i class="dot today"></i>오늘</span>
+          <span class="legend"><i class="dot exam"></i>모의/시험</span>
         </div>
       </div>
       <div class="card" id="dayDetail"></div>
       <div class="card" id="dayVideosCard">
-        <div class="card-title"><span>이 날짜의 강의 영상 (16절)</span><span class="pill" id="dayVideoCap">0분</span></div>
+        <div class="card-title"><span>이 Day의 추천 영상 (16절)</span><span class="pill" id="dayVideoCap">0분</span></div>
         <div class="warn-box">영상 시청 상한은 기존 과제 시간 안에 포함됩니다. 챕터가 없는 영상은 '최대 N분'이며, 관련 부분이 없거나 접근 불가하면 18~20절 자체 교재로 바로 전환합니다.</div>
         <div class="watch-practice" id="dayWatchPractice"></div>
         <div id="dayVideos">
@@ -295,6 +285,25 @@
       </div>
     </section>
 
+    <!-- ========== 교육 영상 ========== -->
+    <section class="panel" id="panel_videos">
+      <div class="card">
+        <div class="card-title"><span>🎬 주제·유형별 교육 영상 (V01~V14)</span><span class="pill accent" id="vidWatchedPill">시청 0 / 14</span></div>
+        <p class="muted">날짜에 상관없이 필요한 주제·유형별로 바로 골라 볼 수 있는 영상 모음입니다. 시청 체크는 학습 코스 탭과 실시간으로 공유됩니다.</p>
+        <div class="filter-row">
+          <select id="vidCatFilter" class="input">
+            <option value="ALL">전체 카테고리</option>
+            <option value="strategy">전략·기본 틀 (V01, V02, V13)</option>
+            <option value="daily">직장·집·취미 (V03, V04, V06)</option>
+            <option value="active">운동·여행·해변 (V08, V09, V10, V11)</option>
+            <option value="practice">경험·돌발·롤플레이·마무리 (V05, V07, V12, V14)</option>
+          </select>
+          <label class="checkline"><input type="checkbox" id="vidUnwatchedOnly"> 미시청만 보기</label>
+        </div>
+        <div id="videoLibrary"></div>
+      </div>
+    </section>
+
     <!-- ========== 문제 유형 ========== -->
     <section class="panel" id="panel_types">
       <div class="card">
@@ -330,7 +339,7 @@
     <!-- ========== 주제 콤보 ========== -->
     <section class="panel" id="panel_combo">
       <div class="card">
-        <div class="card-title"><span>14개 주제 × 4유형 매트릭스</span><span class="pill accent">56칸</span></div>
+        <div class="card-title"><span>15개 주제 × 4유형 매트릭스</span><span class="pill accent">60칸</span></div>
         <p class="muted">각 칸은 C문항 상태입니다. 주제 선택 체크, 주제 공부 완료 체크, 4유형 숙달 상태는 서로 다릅니다. 셀을 누르면 해당 질문으로 이동합니다.</p>
         <div class="table-wrap"><table class="data-table matrix-table" id="comboMatrix"></table></div>
         <div class="legend-row">
@@ -347,13 +356,14 @@
       </div>
       <div class="card">
         <div class="card-title"><span>AL 심화 28문항 (14주제 × 미래 F / 문제 P)</span><span class="pill amber" id="alSummary">AL 심화 28문항</span></div>
-        <p class="muted">ALnn-F는 T09 주 유형(T01/T02 보조) 미래 묘사·조건 변화, ALnn-P는 T07 주 유형(T03 보조) 예상 밖 사건·대처·결과입니다. 기본 56문항과 별도 ID의 선택 심화 풀이며 일별 과제 안에서 기본 답변 하나를 대체하고 시간을 늘리지 않습니다.</p>
+        <p class="muted">ALnn-F는 T09 주 유형(T01/T02 보조) 미래 묘사·조건 변화, ALnn-P는 T07 주 유형(T03 보조) 예상 밖 사건·대처·결과입니다. 기본 60문항과 별도 ID의 선택 심화 풀이며 일별 과제 안에서 기본 답변 하나를 대체하고 시간을 늘리지 않습니다.</p>
         <div class="filter-row">
           <span class="muted">연습 풀:</span>
           <select id="comboPoolSelect" class="input" data-pool="1">
-            <option value="base">기본 132문항 랜덤</option>
-            <option value="all">AL 심화 포함 160문항</option>
-            <option value="al">AL 심화만 28문항</option>
+            <option value="all">전체 (기본+AL+내 질문)</option>
+            <option value="base">기본 137문항</option>
+            <option value="al">AL 심화 28문항</option>
+            <option value="custom">내 질문만</option>
           </select>
         </div>
         <div id="alList" class="al-list"></div>
@@ -387,25 +397,27 @@
     <!-- ========== 질문 연습 ========== -->
     <section class="panel" id="panel_questions">
       <div class="card">
-        <div class="card-title"><span>영어 질문 연습</span><span class="pill accent" id="qCountPill">기본 132 · 현재 132문항</span></div>
+        <div class="card-title"><span>영어 질문 연습</span><span class="pill accent" id="qCountPill">전체 137 · 현재 137문항</span></div>
         <p class="muted">영어 질문을 먼저 듣고 답합니다. 번역·키워드·예문은 첫 답변 후에 펼치세요. 모의고사 60문항은 이 풀에 포함되지 않습니다.</p>
         <p class="muted">이 미니앱은 마이크 녹음을 저장하지 않습니다. 답변은 기기 녹음 앱이나 메모로 남기고, 여기에는 교정 문장과 분석만 기록하세요.</p>
         <div class="filter-row">
           <select id="qPoolFilter" class="input" data-pool="1">
-            <option value="base">기본 132문항</option>
-            <option value="all">AL 심화 포함 160문항</option>
-            <option value="al">AL 심화만 28문항</option>
+            <option value="all">전체 (기본+AL+내 질문)</option>
+            <option value="base">기본 137문항</option>
+            <option value="al">AL 심화 28문항</option>
+            <option value="custom">내 질문만</option>
           </select>
           <select id="qTopicFilter" class="input"></select>
           <select id="qTypeFilter" class="input"></select>
           <select id="qSrcFilter" class="input">
             <option value="ALL">전체 출처</option>
-            <option value="old">기존 37문항</option>
-            <option value="C">주제 콤보 56</option>
+            <option value="old">기존 38문항</option>
+            <option value="C">주제 콤보 60</option>
             <option value="AL">AL 심화 28</option>
             <option value="U">돌발 15</option>
             <option value="RP">롤플레이 12</option>
             <option value="X">추가·심화 12</option>
+            <option value="MY">내 질문</option>
           </select>
           <select id="qStatusFilter" class="input">
             <option value="ALL">상태 전체</option>
@@ -417,6 +429,41 @@
           </select>
           <input type="text" id="qSearch" class="input" style="flex:1; min-width:140px;" placeholder="질문·ID·키워드 검색">
           <button type="button" class="btn primary sm" id="btnRandomQ">🎲 무작위 출제</button>
+          <button type="button" class="btn sm" id="btnToggleAddQ">➕ 질문 추가</button>
+        </div>
+        <div id="customQFormBox" class="cq-form-box" style="display:none;">
+          <div class="card-title"><span id="cqFormTitle">➕ 새 질문 추가</span><button type="button" class="btn sm" id="btnCancelCustomQTop">닫기</button></div>
+          <div class="cq-form-grid">
+            <label class="cq-field">
+              <span>질문 <em class="cq-req">*</em></span>
+              <textarea id="cqText" class="input full" rows="2" placeholder="예: Tell me about a hobby you recently started."></textarea>
+            </label>
+            <div class="cq-row-2">
+              <label class="cq-field">
+                <span>주제</span>
+                <select id="cqTopic" class="input"></select>
+              </label>
+              <label class="cq-field">
+                <span>유형</span>
+                <select id="cqType" class="input"></select>
+              </label>
+            </div>
+            <label class="cq-field">
+              <span>번역 · 의도 · 키워드 (선택)</span>
+              <input type="text" id="cqKo" class="input full" placeholder="예: 최근 시작한 취미 계기와 루틴">
+            </label>
+            <label class="cq-field">
+              <span>답변 · 메모 초안 (선택)</span>
+              <textarea id="cqMemo" class="input full" rows="3" placeholder="저장하면 기존 질문 카드의 메모 칸에 그대로 들어갑니다."></textarea>
+            </label>
+          </div>
+          <div class="cq-form-actions">
+            <span class="muted" id="cqMsg"></span>
+            <div>
+              <button type="button" class="btn sm" id="btnCancelCustomQ">취소</button>
+              <button type="button" class="btn primary sm" id="btnSaveCustomQ">저장</button>
+            </div>
+          </div>
         </div>
         <div id="randomQBox" class="card" style="display:none; background: var(--surface-2);"></div>
         <div class="filter-row" id="quickFilters">
@@ -577,7 +624,7 @@
         <div class="table-wrap"><table class="data-table compact" id="weakVideoTable"></table></div>
       </div>
       <div class="card">
-        <div class="card-title"><span>14주제 상태 요약</span></div>
+        <div class="card-title"><span>15주제 상태 요약</span></div>
         <div id="topicStatusSummary" class="topic-summary"></div>
       </div>
     </section>
@@ -636,7 +683,7 @@
     <section class="panel" id="panel_survey">
       <div class="card">
         <div class="card-title">
-          <span>확정 Background Survey (14개 주제 · 2026-12-14)</span>
+          <span>확정 Background Survey (15개 주제 · 2026-12-14)</span>
           <select id="surveyGroupFilter" class="input">
             <option value="ALL">전체 그룹 (G01~G06)</option>
             <option value="G01">G01 직장</option>
@@ -658,14 +705,14 @@
         <div class="card-title"><span>자체 교재 (외부 링크 없이 완결)</span><span class="pill accent">18·19·21·22절</span></div>
         <div class="rule-list">
           <div class="rule-item"><strong>18절</strong> T00~T10 유형 카드, 5초 판단법, 유형별 예문, 문법 교정, 답변 길이·시간 관리.</div>
-          <div class="rule-item"><strong>19절</strong> 주제 콤보 56 + AL 심화 28 + 돌발 15 + 롤플레이 12 + 추가·심화 12 = 123문항. 기존 37문항과 합쳐 활성 160문항.</div>
+          <div class="rule-item"><strong>19절</strong> 주제 콤보 60 + AL 심화 28 + 돌발 15 + 롤플레이 12 + 추가·심화 12 = 127문항. 기존 38문항과 합쳐 활성 165문항.</div>
           <div class="rule-item"><strong>21절</strong> 자체 대체 모의고사 M01~M04 각 15문항, 40분 실전 모드.</div>
           <div class="rule-item"><strong>22절</strong> 문항별 분석, 오류 코드, 유형 숙달 상태, AL 준비도 확인, 취약점 추천 훈련, 시험 당일 가이드.</div>
         </div>
         <div class="ref-list">
           <button type="button" class="btn sm" data-jump-tab="types">🧩 문제 유형</button>
           <button type="button" class="btn sm" data-jump-tab="combo">🎯 주제 콤보</button>
-          <button type="button" class="btn sm" data-jump-tab="questions">💬 160문항</button>
+          <button type="button" class="btn sm" data-jump-tab="questions">💬 165문항</button>
           <button type="button" class="btn sm" data-jump-tab="mock">⏱ M01~M04</button>
         </div>
       </div>
@@ -914,10 +961,10 @@
     </section>
   </div>
 
-  <button type="button" class="fab-schedule" id="fabSchedule">📅 일정</button>
+  <button type="button" class="fab-schedule" id="fabSchedule">🗓️ 코스</button>
 
-  <script src="data.js?v=20261214a"></script>
-  <script src="bank.js?v=20261214a"></script>
-  <script src="app.js?v=20261214a"></script>
+  <script src="data.js?v=20261225d"></script>
+  <script src="bank.js?v=20261225d"></script>
+  <script src="app.js?v=20261225c"></script>
 </body>
 </html>

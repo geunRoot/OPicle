@@ -43,6 +43,7 @@
     archivedV4: "opic_v5_archived_v4",
     priorDone: (id) => `opic_v5_task_prior_${id}`,
     priorQ: (id) => `opic_v5_q_prior_${id}`,
+    customQ: (id) => `opic_v5_cq_${id}`,
     migrationInfo: "opic_v5_migration_info",
     schema: "opic_v5_schema",
     gistToken: "opic_v5_gist_token",
@@ -52,6 +53,7 @@
   };
 
   const PREFIX = "opic_v5_";
+  const CQ_PREFIX = "opic_v5_cq_";
   function isTrackedKey(k) {
     return typeof k === "string" && k.indexOf(PREFIX) === 0;
   }
@@ -82,15 +84,6 @@
     } catch (_) {
       return "2026-12-05";
     }
-  }
-
-  function calcDDay(target, today) {
-    const t = new Date(target + "T00:00:00+09:00").getTime();
-    const c = new Date(today + "T00:00:00+09:00").getTime();
-    const diff = Math.round((t - c) / 86400000);
-    if (diff < 0) return "경과";
-    if (diff === 0) return "D-Day";
-    return `D-${diff}`;
   }
 
   function lsGet(key, fallback) {
@@ -178,8 +171,9 @@
 
   let qShown = 24;
   let quickMode = "";
-  let qPool = lsGet(K.qPool, "base");
-  if (["base", "all", "al"].indexOf(qPool) === -1) qPool = "base";
+  let qPool = lsGet(K.qPool, "all");
+  if (["base", "all", "al", "custom"].indexOf(qPool) === -1) qPool = "all";
+  let editingCustomQId = null;
   let seq = null;
   let mock = null;
   let mockTicker = null;
@@ -223,16 +217,131 @@
     return out;
   }
 
+  function loadCustomQuestions() {
+    const out = [];
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (typeof k !== "string" || k.indexOf(CQ_PREFIX) !== 0) continue;
+        const obj = lsJSON(k, null);
+        if (!obj || typeof obj !== "object" || !obj.id || !obj.q) continue;
+        out.push({
+          id: String(obj.id),
+          src: "MY",
+          group: "MY",
+          groupName: "내 질문",
+          topicId: obj.topicId || "BG00",
+          typeId: obj.typeId || "T01",
+          sec: [],
+          q: String(obj.q),
+          ko: obj.ko ? String(obj.ko) : "",
+          createdAt: obj.createdAt || ""
+        });
+      }
+    } catch (_) {}
+    out.sort((a, b) => {
+      const t = String(b.createdAt).localeCompare(String(a.createdAt));
+      return t !== 0 ? t : String(b.id).localeCompare(String(a.id));
+    });
+    return out;
+  }
+
+  function nextCustomQId() {
+    let max = 0;
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (typeof k !== "string" || k.indexOf(CQ_PREFIX) !== 0) continue;
+        const m = k.slice(CQ_PREFIX.length).match(/^MY(\d+)$/);
+        if (m) max = Math.max(max, parseInt(m[1], 10));
+      }
+    } catch (_) {}
+    return `MY${String(max + 1).padStart(3, "0")}`;
+  }
+
+  function getQuestionById(qid) {
+    if (QMAP.has(qid)) return QMAP.get(qid);
+    return loadCustomQuestions().find((x) => x.id === qid) || null;
+  }
+
+  function deleteCustomQuestion(qid) {
+    const keys = [
+      K.customQ(qid), K.qDone(qid), K.qMemo(qid), K.qStatus(qid),
+      K.qErr(qid), K.qAttempt(qid), K.qSec(qid), K.qWeak(qid), K.qAn(qid)
+    ];
+    keys.forEach((k) => { try { localStorage.removeItem(k); } catch (_) {} });
+    markLocalUpdate(K.customQ(qid));
+    if (randomQId === qid) randomQId = null;
+    if (editingCustomQId === qid) closeCustomQForm();
+  }
+
+  function openCustomQForm(existing) {
+    const box = document.getElementById("customQFormBox");
+    if (!box) return;
+    editingCustomQId = existing ? existing.id : null;
+    document.getElementById("cqFormTitle").textContent = existing ? `✏️ 내 질문 수정 (${existing.id})` : "➕ 새 질문 추가";
+    document.getElementById("cqText").value = existing ? existing.q : "";
+    document.getElementById("cqTopic").value = existing && existing.topicId ? existing.topicId : "BG00";
+    document.getElementById("cqType").value = existing && existing.typeId ? existing.typeId : "T01";
+    document.getElementById("cqKo").value = existing ? (existing.ko || "") : "";
+    document.getElementById("cqMemo").value = existing ? lsGet(K.qMemo(existing.id), "") : "";
+    document.getElementById("cqMsg").textContent = "";
+    box.style.display = "block";
+    box.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    setTimeout(() => { try { document.getElementById("cqText").focus(); } catch (_) {} }, 50);
+  }
+
+  function closeCustomQForm() {
+    editingCustomQId = null;
+    const box = document.getElementById("customQFormBox");
+    if (box) box.style.display = "none";
+    const msg = document.getElementById("cqMsg");
+    if (msg) msg.textContent = "";
+  }
+
+  function saveCustomQForm() {
+    const qText = document.getElementById("cqText").value.trim();
+    const msg = document.getElementById("cqMsg");
+    if (!qText) {
+      msg.textContent = "질문 문장을 입력해 주세요.";
+      return;
+    }
+    const topicId = document.getElementById("cqTopic").value || "BG00";
+    const typeId = document.getElementById("cqType").value || "T01";
+    const ko = document.getElementById("cqKo").value.trim();
+    const memo = document.getElementById("cqMemo").value;
+    const isEdit = !!editingCustomQId;
+    const id = isEdit ? editingCustomQId : nextCustomQId();
+    const prev = isEdit ? lsJSON(K.customQ(id), {}) : {};
+    lsSetJSON(K.customQ(id), {
+      id,
+      q: qText,
+      ko,
+      topicId,
+      typeId,
+      createdAt: prev && prev.createdAt ? prev.createdAt : new Date().toISOString()
+    });
+    lsSet(K.qMemo(id), memo);
+    closeCustomQForm();
+    if (!isEdit && (qPool === "al" || qPool === "base")) {
+      qPool = "all";
+      lsSet(K.qPool, qPool);
+    }
+    renderQuestions();
+  }
+
   function baseQuestions() { return B.questions.filter((q) => q.src !== "AL"); }
   function alQuestions() { return B.questions.filter((q) => q.src === "AL"); }
   function poolQuestions() {
+    const custom = loadCustomQuestions();
+    if (qPool === "custom") return custom;
     if (qPool === "al") return alQuestions();
-    if (qPool === "all") return B.questions;
-    return baseQuestions();
+    if (qPool === "base") return baseQuestions();
+    return custom.concat(B.questions);
   }
 
   function setPool(v) {
-    qPool = ["base", "all", "al"].indexOf(v) === -1 ? "base" : v;
+    qPool = ["base", "all", "al", "custom"].indexOf(v) === -1 ? "all" : v;
     lsSet(K.qPool, qPool);
     const a = document.getElementById("qPoolFilter");
     if (a) a.value = qPool;
@@ -280,8 +389,6 @@
   function renderHeader() {
     const m = metrics();
     const el = (id) => document.getElementById(id);
-    el("dday1").textContent = calcDDay(D.meta.exam1Date, today);
-    el("dday2").textContent = calcDDay(D.meta.exam2Date, today);
 
     const planPct = pct(m.planDoneMin, D.meta.baseTotalMin);
     el("statPlan").textContent = `${planPct}%`;
@@ -306,7 +413,7 @@
 
     el("statQ").textContent = `${m.qDone} / ${D.meta.totalQ}`;
     const qSub = document.getElementById("statQSub");
-    if (qSub) qSub.textContent = `기본 132 + AL 심화 ${m.alDone} / ${D.meta.alQ}`;
+    if (qSub) qSub.textContent = `기본 ${D.meta.totalQ} + AL 심화 ${m.alDone} / ${D.meta.alQ}`;
   }
 
   /* ───── Tabs ───── */
@@ -365,55 +472,76 @@
     if (el) el.textContent = `${n} / ${D.startChecks.length}`;
   }
 
-  /* ───── 일정 ───── */
+  const VIDEO_GROUPS = [
+    { id: "strategy", title: "🎯 전략·기본 틀", desc: "시험 전략, 만능 문장 구조, 시제·비교 교정", ids: ["V01", "V02", "V13"] },
+    { id: "daily", title: "🏠 직장·집·취미", desc: "회사·협업, 집·휴가·영화/TV·음악·재활용, 주말 휴식", ids: ["V03", "V04", "V06"] },
+    { id: "active", title: "🏃 운동·여행·해변", desc: "조깅·운동, 여행 경험, 국내 여행·루틴·문제 해결, 해변 듣기", ids: ["V08", "V09", "V10", "V11"] },
+    { id: "practice", title: "🌀 경험·돌발·롤플레이·마무리", desc: "과거 경험·비교 코칭, 롤플레이 패턴, 날씨 콤보, 실전 시뮬레이션", ids: ["V05", "V07", "V12", "V14"] }
+  ];
+
+  function dayNumLabel(day) {
+    const idx = D.days.findIndex((d) => d.date === day.date);
+    return idx >= 0 ? `Day ${idx + 1}` : day.label;
+  }
+
+  function courseVideoRanges(vid) {
+    const list = [];
+    D.days.forEach((day, idx) => {
+      const ranges = [];
+      (day.tasks || []).forEach((t) => {
+        (t.videos || []).forEach((v) => {
+          if (v.id === vid && v.range) ranges.push(v.range);
+        });
+      });
+      if (ranges.length) list.push(`Day ${idx + 1}: ${Array.from(new Set(ranges)).join(" · ")}`);
+    });
+    return list;
+  }
+
+  /* ───── 학습 코스 (Day 1~22) ───── */
   function renderTodayCard() {
     const box = document.getElementById("todayCard");
-    const day = D.days.find((d) => d.date === today);
-    if (!day) {
-      const upcoming = D.days.find((d) => d.date > today) || D.days[D.days.length - 1];
-      box.innerHTML = `<div class="card-title"><span>오늘(${esc(today)})은 학습 기간 밖입니다</span><span class="pill">${esc(upcoming.label)}부터</span></div>
-        <p class="muted">가장 가까운 학습일은 ${esc(upcoming.label)}입니다.</p>
-        <button type="button" class="btn primary" data-go-date="${esc(upcoming.date)}">그날 학습 보기</button>`;
-      return;
-    }
-    const req = day.tasks.filter((t) => !t.optional);
-    const done = req.filter((t) => lsGet(K.taskDone(t.id)) === "1").length;
-    const actual = day.tasks.reduce((sum, t) => {
-      if (t.optional) return sum;
-      const v = parseInt(lsGet(K.taskMin(t.id), "0"), 10);
-      return sum + (isNaN(v) ? 0 : v);
-    }, 0);
+    const doneDays = D.days.filter((d) => {
+      const req = d.tasks.filter((t) => !t.optional);
+      return req.length > 0 && req.every((t) => lsGet(K.taskDone(t.id)) === "1");
+    }).length;
+    const totalReq = D.days.reduce((s, d) => s + d.tasks.filter((t) => !t.optional).length, 0);
+    const doneReq = D.days.reduce((s, d) => s + d.tasks.filter((t) => !t.optional && lsGet(K.taskDone(t.id)) === "1").length, 0);
+    const nextDay = D.days.find((d) => {
+      const req = d.tasks.filter((t) => !t.optional);
+      return req.length > 0 && req.some((t) => lsGet(K.taskDone(t.id)) !== "1");
+    }) || D.days[0];
+    const watchedCnt = D.videos.filter((v) => lsGet(K.vDone(v.id)) === "1").length;
     box.innerHTML = `
       <div class="card-title">
-        <span>오늘의 학습 · ${esc(day.label)}</span>
-        <span class="pill accent">${esc(day.phase)} · 계획 ${day.baseMin}분</span>
+        <span>학습 코스 진행 · 다음: ${esc(dayNumLabel(nextDay))}</span>
+        <span class="pill accent">${esc(nextDay.phase)} · 권장 ${nextDay.baseMin}분</span>
       </div>
-      <h3 class="today-topic">${esc(day.topic)}</h3>
-      <p class="muted">${esc(day.focus || "")}</p>
+      <h3 class="today-topic">${esc(nextDay.topic)}</h3>
+      <p class="muted">${esc(nextDay.focus || "날짜 제약 없이 Day 1~22 순서나 필요한 주제대로 골라 학습하세요.")}</p>
       <div class="today-stats">
-        <div><span class="k">과제 완료</span><span class="v">${done} / ${req.length}</span></div>
-        <div><span class="k">입력한 실제 시간</span><span class="v">${actual}분</span></div>
-        <div><span class="k">영상 상한</span><span class="v">${day.videoCap || 0}분</span></div>
+        <div><span class="k">완료 과제</span><span class="v">${doneReq} / ${totalReq}</span></div>
+        <div><span class="k">완료 Day</span><span class="v">${doneDays} / ${D.days.length}</span></div>
+        <div><span class="k">시청한 영상</span><span class="v">${watchedCnt} / ${D.videos.length}</span></div>
       </div>
       <div class="ref-list">
-        <button type="button" class="btn primary" data-go-date="${esc(day.date)}">오늘 과제 펼치기</button>
-        ${day.isExam ? `<button type="button" class="btn" data-jump-tab="examprep">🎫 시험 준비</button>` : `<button type="button" class="btn" data-jump-tab="weakness">🩺 취약점 기록</button>`}
+        <button type="button" class="btn primary" data-go-date="${esc(nextDay.date)}">${esc(dayNumLabel(nextDay))} 과제 펼치기</button>
+        <button type="button" class="btn" data-jump-tab="videos">🎬 교육 영상 모음</button>
+        <button type="button" class="btn" data-jump-tab="weakness">🩺 취약점 기록</button>
       </div>`;
   }
 
   function renderCalendar() {
     const cal = document.getElementById("calGrid");
-    cal.innerHTML = D.days.map((day) => {
+    cal.innerHTML = D.days.map((day, idx) => {
       const req = day.tasks.filter((t) => !t.optional);
       const done = req.length > 0 && req.every((t) => lsGet(K.taskDone(t.id)) === "1");
       const cls = ["day-chip",
         day.date === selectedDate ? "selected" : "",
         done ? "done" : "",
-        day.isExam ? "exam" : "",
-        day.date === today ? "today" : ""].filter(Boolean).join(" ");
-      const short = day.date.slice(5).replace("-", "/");
+        day.isExam ? "exam" : ""].filter(Boolean).join(" ");
       return `<button type="button" class="${cls}" data-go-date="${day.date}">
-        <div class="d-date"><span>${short}</span><span>${day.isExam ? "🎯" : done ? "✅" : ""}</span></div>
+        <div class="d-date"><span>Day ${idx + 1}</span><span>${day.isExam ? "🎯" : done ? "✅" : ""}</span></div>
         <div class="d-min">${day.isExam ? esc(day.phase) : `${day.baseMin}분`}</div>
       </button>`;
     }).join("");
@@ -514,8 +642,8 @@
 
     box.innerHTML = `
       <div class="card-title">
-        <span>${esc(day.label)} · ${esc(day.topic)}</span>
-        <span class="pill accent">${esc(phase ? phase.period : day.phase)}</span>
+        <span>${esc(dayNumLabel(day))} · ${esc(day.topic)}</span>
+        <span class="pill accent">${esc(day.phase)}</span>
       </div>
       <div class="day-badges">
         <span class="pill">계획 ${day.baseMin}분</span>
@@ -722,7 +850,7 @@
   function buildQuestionFilters() {
     const topicSel = document.getElementById("qTopicFilter");
     const groups = [
-      { label: "14개 학습 주제", kind: "topic" },
+      { label: "15개 학습 주제", kind: "topic" },
       { label: "돌발", kind: "surprise" },
       { label: "롤플레이", kind: "role" }
     ];
@@ -737,6 +865,25 @@
     const typeSel = document.getElementById("qTypeFilter");
     typeSel.innerHTML = `<option value="ALL">전체 유형 (T00~T10)</option>` +
       D.types.map((t) => `<option value="${t.id}">${t.id} ${esc(t.ko)}</option>`).join("");
+
+    const cqTopic = document.getElementById("cqTopic");
+    if (cqTopic) {
+      let cHtml = "";
+      groups.forEach((g) => {
+        cHtml += `<optgroup label="${g.label}">`;
+        D.topics.filter((t) => t.kind === g.kind).forEach((t) => {
+          cHtml += `<option value="${t.id}">${esc(t.name)}</option>`;
+        });
+        cHtml += `</optgroup>`;
+      });
+      cqTopic.innerHTML = cHtml;
+      cqTopic.value = "BG00";
+    }
+    const cqType = document.getElementById("cqType");
+    if (cqType) {
+      cqType.innerHTML = D.types.map((t) => `<option value="${t.id}">${t.id} ${esc(t.ko)}</option>`).join("");
+      cqType.value = "T01";
+    }
   }
 
   function filteredQuestions() {
@@ -778,6 +925,7 @@
         <div class="q-main">
           <div class="task-meta">
             <span class="pill mono">${esc(q.id)}</span>
+            ${q.src === "MY" ? `<span class="pill amber">내 질문</span>` : ""}
             <span class="pill accent">${esc(topicName(q.topicId))}</span>
             ${typeBadges(q)}
             <span class="pill st${st}">${esc(D.typeStatus[st])}</span>
@@ -790,7 +938,9 @@
             <button type="button" class="btn sm" data-hint="${q.id}">번역·힌트</button>
             <button type="button" class="btn sm ${lsGet(K.qWeak(q.id)) === "1" ? "amber-btn" : ""}" data-qweak="${q.id}">${lsGet(K.qWeak(q.id)) === "1" ? "★ 미숙 해제" : "☆ 미숙 표시"}</button>
             ${q.combo ? `<button type="button" class="btn sm" data-combo="${q.combo}">▶ ${q.combo} 연속</button>` : ""}
+            ${q.src === "MY" ? `<button type="button" class="btn sm" data-cq-edit="${q.id}">수정</button><button type="button" class="btn sm" data-cq-del="${q.id}">삭제</button>` : ""}
           </div>
+          ${q.src === "MY" ? `<div class="cq-del-confirm" id="cq_del_${q.id}" hidden><span>이 질문과 메모·기록을 삭제할까요?</span> <button type="button" class="btn sm danger-btn" data-cq-del-yes="${q.id}">정말 삭제</button> <button type="button" class="btn sm" data-cq-del-no="${q.id}">취소</button></div>` : ""}
           <div class="hint-box" id="hint_${q.id}" hidden>
             ${q.ko ? `<p><strong>의도·키워드</strong> ${esc(q.ko)}</p>` : ""}
             ${t ? `<p><strong>${t.id} ${esc(t.ko)} · ${esc(t.structure)}</strong></p><p class="muted">${esc(t.example)}</p><p class="muted">체크: ${esc(t.check)}</p>` : ""}
@@ -821,17 +971,25 @@
     const ps2 = document.getElementById("comboPoolSelect");
     if (ps2) ps2.value = qPool;
     const shown = items.slice(0, qShown);
-    const poolLabel = qPool === "al" ? `AL 심화 ${alQuestions().length}` : qPool === "all" ? `기본+AL ${B.questions.length}` : `기본 ${baseQuestions().length}`;
+    const poolLabel = qPool === "custom"
+      ? `내 질문 ${loadCustomQuestions().length}`
+      : qPool === "al"
+        ? `AL 심화 ${alQuestions().length}`
+        : qPool === "base"
+          ? `기본 ${baseQuestions().length}`
+          : `전체 ${loadCustomQuestions().length + B.questions.length}`;
     const cnt = document.getElementById("qCountPill");
     if (cnt) cnt.textContent = `${poolLabel} · 현재 ${items.length}문항`;
-    list.innerHTML = shown.map(questionCard).join("") || `<p class="muted">${quickMode === "today" ? "오늘 날짜에 배정된 연습 질문이 없습니다. 일정에서 오늘 과제를 확인하세요." : (document.getElementById("qStatusFilter").value === "미숙" ? "미숙으로 표시한 문항이 없습니다. 질문 카드의 '☆ 미숙 표시'를 눌러 모오세요." : "조건에 맞는 질문이 없습니다.")}</p>`;
+    const customLen = loadCustomQuestions().length;
+    list.innerHTML = shown.map(questionCard).join("") || `<p class="muted">${qPool === "custom" && !customLen ? "아직 추가한 질문이 없습니다. 위 '➕ 질문 추가' 버튼으로 첫 질문을 등록해 보세요." : quickMode === "today" ? "오늘 날짜에 배정된 연습 질문이 없습니다. 일정에서 오늘 과제를 확인하세요." : (document.getElementById("qStatusFilter").value === "미숙" ? "미숙으로 표시한 문항이 없습니다. 질문 카드의 '☆ 미숙 표시'를 눌러 모오세요." : "조건에 맞는 질문이 없습니다.")}</p>`;
     const more = document.getElementById("btnMoreQ");
     more.style.display = items.length > qShown ? "inline-flex" : "none";
     more.textContent = `더 보기 (${qShown} / ${items.length})`;
 
     const rbox = document.getElementById("randomQBox");
-    if (randomQId && QMAP.has(randomQId)) {
-      const q = QMAP.get(randomQId);
+    const rq = randomQId ? getQuestionById(randomQId) : null;
+    if (rq) {
+      const q = rq;
       rbox.style.display = "block";
       rbox.innerHTML = `<div class="task-meta"><span class="pill amber">🎲 무작위 출제</span><span class="pill mono">${esc(q.id)}</span><span class="pill accent">${esc(topicName(q.topicId))}</span>${typeBadges(q)}</div>
         <div class="q-en">${esc(q.q)}</div>
@@ -1232,7 +1390,10 @@
       </div>`).join("");
 
     document.getElementById("weakVideoTable").innerHTML = `<thead><tr><th>취약점</th><th>영상 및 범위</th><th>재답변 자료</th></tr></thead><tbody>` +
-      D.weakVideoMap.map((w) => `<tr><td>${esc(w.w)}</td><td>${esc(w.video)}</td><td>${esc(w.re)}</td></tr>`).join("") + `</tbody>`;
+      D.weakVideoMap.map((w) => {
+        const linked = esc(w.video).replace(/\b(V(?:0[1-9]|1[0-4]))\b/g, `<button type="button" class="video-chip inline-vid" data-jump-video="$1">🎬 $1</button>`);
+        return `<tr><td>${esc(w.w)}</td><td>${linked}</td><td>${esc(w.re)}</td></tr>`;
+      }).join("") + `</tbody>`;
 
     const topics = D.topics.filter((t) => t.kind === "topic" && t.id !== "BG00");
     document.getElementById("topicStatusSummary").innerHTML = topics.map((t, i) => {
@@ -1356,6 +1517,69 @@
     }).join("");
   }
 
+  /* ───── 교육 영상 라이브러리 ───── */
+  function renderVideoLibrary() {
+    const box = document.getElementById("videoLibrary");
+    const pill = document.getElementById("vidWatchedPill");
+    const watchedTotal = D.videos.filter((v) => lsGet(K.vDone(v.id)) === "1").length;
+    if (pill) pill.textContent = `시청 ${watchedTotal} / ${D.videos.length}`;
+    if (!box) return;
+
+    const catSel = document.getElementById("vidCatFilter");
+    const cat = catSel ? catSel.value : "ALL";
+    const unwatchedOnly = !!(document.getElementById("vidUnwatchedOnly") && document.getElementById("vidUnwatchedOnly").checked);
+
+    const html = VIDEO_GROUPS.filter((g) => cat === "ALL" || g.id === cat).map((g) => {
+      const cards = g.ids.map((id) => D.videos.find((x) => x.id === id)).filter((v) => {
+        if (!v) return false;
+        if (unwatchedOnly && lsGet(K.vDone(v.id)) === "1") return false;
+        return true;
+      }).map((v) => {
+        const watched = lsGet(K.vDone(v.id)) === "1";
+        const ranges = courseVideoRanges(v.id);
+        return `<div class="video-item vid-lib-card ${watched ? "watched" : ""}" data-lib-vid="${v.id}">
+          <div class="video-head">
+            <span class="pill mono">${esc(v.id)}</span>
+            <strong>${esc(v.title)}</strong>
+            <span class="pill accent">${esc(v.channel)}</span>
+            <span class="pill">${esc(v.kind)}</span>
+            <span class="pill">상한 ${v.cap || 0}분</span>
+            <span class="pill">검증 ${esc(v.verify || "A")}</span>
+          </div>
+          <div class="video-note">${esc(v.note || "")}</div>
+          ${ranges.length ? `<div class="vid-ranges">${ranges.map((r) => `<span class="vid-range-chip">${esc(r)}</span>`).join("")}</div>` : ""}
+          <div class="ref-list">
+            <a class="ref-link" href="${esc(v.url)}">▶ 유튜브에서 보기</a>
+            <label class="checkline"><input type="checkbox" data-vdone="${esc(v.id)}" ${watched ? "checked" : ""}> 시청함</label>
+          </div>
+        </div>`;
+      }).join("");
+      if (!cards) return "";
+      return `<div class="vid-group">
+        <div class="vid-group-head"><h3>${esc(g.title)}</h3><span class="muted">${esc(g.desc)}</span></div>
+        <div class="vid-grid">${cards}</div>
+      </div>`;
+    }).filter(Boolean).join("");
+
+    box.innerHTML = html || `<p class="muted" style="margin-top:12px;">조건에 맞는 영상이 없습니다.</p>`;
+  }
+
+  function jumpToVideo(vid) {
+    const catSel = document.getElementById("vidCatFilter");
+    const uw = document.getElementById("vidUnwatchedOnly");
+    if (catSel) catSel.value = "ALL";
+    if (uw) uw.checked = false;
+    goTab("videos");
+    renderVideoLibrary();
+    const target = document.querySelector(`[data-lib-vid="${vid}"]`);
+    if (target) {
+      target.scrollIntoView({ behavior: "smooth", block: "center" });
+      target.classList.remove("flash");
+      void target.offsetWidth;
+      target.classList.add("flash");
+    }
+  }
+
   /* ───── 자료실 ───── */
   function renderCheckpoints() {
     const box = document.getElementById("checkpointList");
@@ -1418,6 +1642,7 @@
     renderExamPrep();
     renderSurvey();
     renderCheckpoints();
+    renderVideoLibrary();
     renderResources();
     renderBackupInfo();
     renderTimer();
@@ -1427,7 +1652,7 @@
   function clickHandler(e) {
     const tabBtn = e.target.closest(".tab-btn");
     if (tabBtn) { goTab(tabBtn.dataset.tab); return; }
-    const el = e.target.closest("[data-go-date],[data-jump-tab],[data-video-id],[data-practice],[data-combo],[data-note],[data-mock-start],[data-mock-open],[data-mock-review],[data-ref],[data-type-jump],[data-topic-jump],[data-act],[data-hint],[data-speak],[data-seqstatus],[data-seqnext],[data-err],[data-mkerr],[data-mock-diff],[data-ql],[data-qweak],[data-archive-download]");
+    const el = e.target.closest("[data-go-date],[data-jump-tab],[data-video-id],[data-jump-video],[data-practice],[data-combo],[data-note],[data-mock-start],[data-mock-open],[data-mock-review],[data-ref],[data-type-jump],[data-topic-jump],[data-act],[data-hint],[data-speak],[data-seqstatus],[data-seqnext],[data-err],[data-mkerr],[data-mock-diff],[data-ql],[data-qweak],[data-archive-download],[data-cq-edit],[data-cq-del],[data-cq-del-yes],[data-cq-del-no]");
     if (!el) return;
     const d = el.dataset;
 
@@ -1451,6 +1676,7 @@
       return;
     }
     if (d.videoId) { highlightVideo(d.videoId); return; }
+    if (d.jumpVideo) { jumpToVideo(d.jumpVideo); return; }
     if (d.practice) { openQuestion(d.practice); return; }
     if (d.combo) {
       const set = B.questions.filter((q) => q.combo === d.combo).sort((a, b) => a.id.localeCompare(b.id));
@@ -1532,7 +1758,7 @@
       const card = document.querySelector(`[data-qcard="${qid}"]`);
       if (card) {
         const fresh = document.createElement("div");
-        fresh.innerHTML = questionCard(QMAP.get(qid));
+        fresh.innerHTML = questionCard(getQuestionById(qid));
         card.replaceWith(fresh.firstElementChild);
       }
       renderWeakness();
@@ -1563,6 +1789,26 @@
     if (d.qweak) {
       const on = lsGet(K.qWeak(d.qweak)) === "1";
       lsSet(K.qWeak(d.qweak), on ? "" : "1");
+      renderQuestions();
+      return;
+    }
+    if (d.cqEdit) {
+      const existing = getQuestionById(d.cqEdit);
+      if (existing && existing.src === "MY") openCustomQForm(existing);
+      return;
+    }
+    if (d.cqDel) {
+      const box = document.getElementById(`cq_del_${d.cqDel}`);
+      if (box) box.hidden = !box.hidden;
+      return;
+    }
+    if (d.cqDelNo) {
+      const box = document.getElementById(`cq_del_${d.cqDelNo}`);
+      if (box) box.hidden = true;
+      return;
+    }
+    if (d.cqDelYes) {
+      deleteCustomQuestion(d.cqDelYes);
       renderQuestions();
       return;
     }
@@ -1653,6 +1899,8 @@
     if (d.vdone) {
       lsSet(K.vDone(d.vdone), el.checked ? "1" : "");
       document.querySelectorAll(`[data-vdone="${d.vdone}"]`).forEach((cb) => { cb.checked = el.checked; });
+      renderVideoLibrary();
+      renderTodayCard();
       return;
     }
     if (d.qdone) {
@@ -2370,6 +2618,10 @@
     });
 
     document.getElementById("surveyGroupFilter").addEventListener("change", renderSurvey);
+    const vidCat = document.getElementById("vidCatFilter");
+    if (vidCat) vidCat.addEventListener("change", renderVideoLibrary);
+    const vidUw = document.getElementById("vidUnwatchedOnly");
+    if (vidUw) vidUw.addEventListener("change", renderVideoLibrary);
     document.getElementById("qTopicFilter").addEventListener("change", () => { quickMode = ""; qShown = 24; renderQuestions(); });
     document.getElementById("qTypeFilter").addEventListener("change", () => { quickMode = ""; qShown = 24; renderQuestions(); });
     document.getElementById("qSrcFilter").addEventListener("change", () => { quickMode = ""; qShown = 24; renderQuestions(); });
@@ -2383,6 +2635,14 @@
       renderQuestions();
       document.getElementById("randomQBox").scrollIntoView({ behavior: "smooth", block: "center" });
     });
+    document.getElementById("btnToggleAddQ").addEventListener("click", () => {
+      const box = document.getElementById("customQFormBox");
+      if (box && box.style.display === "block" && !editingCustomQId) closeCustomQForm();
+      else openCustomQForm(null);
+    });
+    document.getElementById("btnCancelCustomQ").addEventListener("click", closeCustomQForm);
+    document.getElementById("btnCancelCustomQTop").addEventListener("click", closeCustomQForm);
+    document.getElementById("btnSaveCustomQ").addEventListener("click", saveCustomQForm);
     document.querySelectorAll("[data-quick]").forEach((b) => b.addEventListener("click", () => {
       const v = b.dataset.quick;
       quickMode = v === "today" ? "today" : "";

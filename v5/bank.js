@@ -32,6 +32,7 @@ window.OPIC_BANK = {
     { id: "DOM01", src: "old", group: "DOM", groupName: "국내 여행", topicId: "S11", typeId: "T01", sec: [], q: `Tell me about your favorite travel destination in Korea.`, ko: `` },
     { id: "DOM02", src: "old", group: "DOM", groupName: "국내 여행", topicId: "S11", typeId: "T03", sec: [], q: `Describe a memorable trip you took within Korea.`, ko: `` },
     { id: "DOM03", src: "old", group: "DOM", groupName: "국내 여행", topicId: "S11", typeId: "T04", sec: [], q: `How has the way you plan trips within Korea changed over the years? Compare your past and present habits.`, ko: `v5 교체 · 여행 계획 방식 변화: used to, now, booking, maps` },
+    { id: "DOM04", src: "old", group: "DOM", groupName: "국내 여행", topicId: "S11", typeId: "T04", sec: [], q: `How is traveling within Korea different from traveling abroad?`, ko: `v4 복원 · 국내/해외 여행 비교` },
 
     { id: "OUT01", src: "old", group: "OUT", groupName: "걷기·조깅 보완", topicId: "S07", typeId: "T02", sec: ["T01"], q: `Where do you usually go for a walk, and what do you like about that place?`, ko: `` },
     { id: "OUT02", src: "old", group: "OUT", groupName: "걷기·조깅 보완", topicId: "S08", typeId: "T03", sec: [], q: `How did you start jogging? What was it like in the beginning?`, ko: `` },
@@ -120,6 +121,10 @@ window.OPIC_BANK = {
     { id: "C14-02", src: "C", combo: "C14", topicId: "S12", typeId: "T02", sec: [], q: `Explain how you prepare and cook a meal you make often, from choosing ingredients to cleaning up afterward.`, ko: `v5 교체 · 조리 과정: chop, mix, heat, season, clean up` },
     { id: "C14-03", src: "C", combo: "C14", topicId: "S12", typeId: "T03", sec: [], q: `Tell me about a time something went wrong while you were cooking. Explain what happened, what you did to fix it, and how the meal turned out.`, ko: `v5 교체 · 요리 실패·해결: missing ingredient, overcooked, adjusted, result` },
     { id: "C14-04", src: "C", combo: "C14", topicId: "S12", typeId: "T04", sec: [], q: `How have your cooking habits changed since you started living on your own, or over the past few years? Compare your past and current routines.`, ko: `v5 교체 · 혼자 사는 요리 변화: used to, portions, leftovers, now` },
+    { id: "C15-01", src: "C", combo: "C15", topicId: "S13", typeId: "T01", sec: [], q: `Describe a place abroad that you have visited or know well. What makes it interesting?`, ko: `v4 복원 · 해외 여행지: city, food, culture` },
+    { id: "C15-02", src: "C", combo: "C15", topicId: "S13", typeId: "T02", sec: [], q: `What do you usually prepare before an overseas trip?`, ko: `v4 복원 · 해외 준비: passport, flights, packing` },
+    { id: "C15-03", src: "C", combo: "C15", topicId: "S13", typeId: "T03", sec: [], q: `Tell me about your first or most memorable trip abroad. What happened during the trip?`, ko: `v4 복원 · 해외 여행 경험: flew, arrived, explored` },
+    { id: "C15-04", src: "C", combo: "C15", topicId: "S13", typeId: "T04", sec: [], q: `Compare traveling abroad independently with traveling with a group.`, ko: `v4 복원 · 개인/단체 여행: flexibility, schedule, support` },
 
     // ── 19.1 AL 변형 28문항 (14주제 × 2, pool: al_extension) ──
     { id: "AL01-F", src: "AL", pool: "al_extension", combo: "AL01", comboId: "AL01", topicId: "BG01", typeId: "T09", sec: ["T01", "T02"], q: `Describe what a typical workday will look like if your team adopts a new tool next month. Explain how you will prepare and what may change.`, ko: `` },

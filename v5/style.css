@@ -993,3 +993,102 @@ textarea.full[data-qmemo] {
   .al-ready-row { flex-direction: column; }
   .al-ready-row select { flex: 0 0 auto; width: 100%; }
 }
+
+/* ── 내 질문 추가 (custom questions) ── */
+.cq-form-box {
+  margin: 12px 0;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface-2);
+}
+.cq-form-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 8px;
+}
+.cq-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.cq-req { color: var(--danger); font-style: normal; }
+.cq-row-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+@media (max-width: 480px) {
+  .cq-row-2 { grid-template-columns: 1fr; }
+}
+.cq-form-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 12px;
+  flex-wrap: wrap;
+}
+.cq-form-actions > div { display: flex; gap: 6px; }
+.cq-form-actions .muted { font-size: 12.5px; color: var(--danger); }
+.cq-del-confirm {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--danger-soft);
+  font-size: 12.5px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.cq-del-confirm[hidden] { display: none; }
+.danger-btn {
+  background: var(--danger);
+  color: #fff;
+  border-color: var(--danger);
+}
+
+/* ── 교육 영상 라이브러리 ── */
+.vid-group { margin-top: 16px; }
+.vid-group:first-child { margin-top: 10px; }
+.vid-group-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+.vid-group-head h3 { margin: 0; font-size: 15px; }
+.vid-group-head .muted { font-size: 12.5px; }
+.vid-grid { display: flex; flex-direction: column; gap: 10px; }
+.vid-lib-card.watched { opacity: 0.78; }
+.vid-lib-card.flash {
+  outline: 2px solid var(--accent);
+  box-shadow: 0 0 0 4px var(--accent-soft);
+}
+.vid-ranges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 6px 0 2px;
+}
+.vid-range-chip {
+  font-size: 12px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--muted);
+}
+.inline-vid {
+  display: inline-flex;
+  vertical-align: middle;
+  padding: 2px 7px;
+  font-size: 12px;
+  margin: 1px 2px;
+}
+
