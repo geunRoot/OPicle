@@ -46,6 +46,8 @@
     priorDone: (id) => `opic_v5_task_prior_${id}`,
     priorQ: (id) => `opic_v5_q_prior_${id}`,
     customQ: (id) => `opic_v5_cq_${id}`,
+    qOv: (id) => `opic_v5_q_ov_${id}`,
+    qDel: (id) => `opic_v5_q_del_${id}`,
     migrationInfo: "opic_v5_migration_info",
     schema: "opic_v5_schema",
     gistToken: "opic_v5_gist_token",
@@ -192,6 +194,9 @@
   let timerRunning = false;
   let timerHandle = null;
   let randomQId = null;
+  let showDeletedQ = false;
+  let openBuiltInEditId = null;
+  let deleteConfirmBuiltInId = null;
   let memoView = sessionStorage.getItem(MEMO_UI_VIEW_KEY) === "single" ? "single" : "grid";
   let memoFilter = sessionStorage.getItem(MEMO_UI_FILTER_KEY) || "전체";
   let memoSingleIndex = 0;
@@ -275,9 +280,115 @@
     return `MY${String(max + 1).padStart(3, "0")}`;
   }
 
+  /* ───── 기존 질문 수정·숨김(소프트 삭제)·복구 ───── */
+  function getQuestionOverride(qid) {
+    if (!QMAP.has(qid)) return null;
+    const ov = lsJSON(K.qOv(qid), null);
+    if (!ov || typeof ov !== "object" || Array.isArray(ov)) return null;
+    if (typeof ov.q !== "string" && typeof ov.ko !== "string") return null;
+    return ov;
+  }
+
+  function hasOverride(qid) {
+    return !!getQuestionOverride(qid);
+  }
+
+  function isBuiltInDeleted(qid) {
+    return QMAP.has(qid) && lsGet(K.qDel(qid)) === "1";
+  }
+
+  function getEffectiveQuestion(q) {
+    if (!q || typeof q !== "object") return q;
+    if (q.src === "MY" || !QMAP.has(q.id)) return q;
+    const ov = getQuestionOverride(q.id);
+    if (!ov) return q;
+    const merged = Object.assign({}, q);
+    if (typeof ov.q === "string") merged.q = ov.q;
+    if (typeof ov.ko === "string") merged.ko = ov.ko;
+    merged.edited = true;
+    return merged;
+  }
+
+  function effectiveBankQuestions(includeDeleted) {
+    return B.questions
+      .filter((q) => includeDeleted || !isBuiltInDeleted(q.id))
+      .map(getEffectiveQuestion);
+  }
+
+  function deletedBuiltInQuestions() {
+    return effectiveBankQuestions(true).filter((q) => isBuiltInDeleted(q.id));
+  }
+
+  function builtInHiddenCount() {
+    return B.questions.filter((q) => lsGet(K.qDel(q.id)) === "1").length;
+  }
+
   function getQuestionById(qid) {
-    if (QMAP.has(qid)) return QMAP.get(qid);
+    if (QMAP.has(qid)) return getEffectiveQuestion(QMAP.get(qid));
     return loadCustomQuestions().find((x) => x.id === qid) || null;
+  }
+
+  function refreshQuestionViews() {
+    renderQuestions();
+    renderCombo();
+    renderSurprise();
+    if (seq) renderSequence();
+    renderHeader();
+    renderWeakness();
+  }
+
+  function saveBuiltInEdit(qid) {
+    const base = QMAP.get(qid);
+    if (!base) return;
+    const ta = document.getElementById(`q_edit_text_${qid}`);
+    const koEl = document.getElementById(`q_edit_ko_${qid}`);
+    const msg = document.getElementById(`q_edit_msg_${qid}`);
+    const qText = ta ? String(ta.value).trim() : "";
+    const koText = koEl ? String(koEl.value).trim() : "";
+    if (!qText) {
+      if (msg) msg.textContent = "질문 문장을 입력해 주세요.";
+      return;
+    }
+    const baseQ = String(base.q === null || base.q === undefined ? "" : base.q).trim();
+    const baseKo = String(base.ko === null || base.ko === undefined ? "" : base.ko).trim();
+    if (qText === baseQ && koText === baseKo) {
+      lsSet(K.qOv(qid), "");
+    } else {
+      lsSetJSON(K.qOv(qid), { q: qText, ko: koText, updatedAt: new Date().toISOString() });
+    }
+    markLocalUpdate(K.qOv(qid));
+    openBuiltInEditId = null;
+    const box = document.getElementById(`q_edit_${qid}`);
+    if (box) box.hidden = true;
+    refreshQuestionViews();
+  }
+
+  function hideBuiltInQuestion(qid) {
+    if (!QMAP.has(qid)) return;
+    lsSet(K.qDel(qid), "1");
+    markLocalUpdate(K.qDel(qid));
+    openBuiltInEditId = null;
+    deleteConfirmBuiltInId = null;
+    if (randomQId === qid) randomQId = null;
+    if (seq && seq.ids.indexOf(qid) !== -1) {
+      seq.ids = seq.ids.filter((x) => x !== qid);
+      if (!seq.ids.length) {
+        seq = null;
+        const c = document.getElementById("seqCard");
+        if (c) c.style.display = "none";
+      } else if (seq.idx >= seq.ids.length) {
+        seq.idx = seq.ids.length - 1;
+      }
+    }
+    refreshQuestionViews();
+  }
+
+  function restoreBuiltInQuestion(qid) {
+    if (!QMAP.has(qid)) return;
+    lsSet(K.qDel(qid), "");
+    markLocalUpdate(K.qDel(qid));
+    if (builtInHiddenCount() === 0) showDeletedQ = false;
+    refreshQuestionViews();
   }
 
   function deleteCustomQuestion(qid) {
@@ -346,18 +457,19 @@
     renderQuestions();
   }
 
-  function baseQuestions() { return B.questions.filter((q) => q.src !== "AL"); }
-  function alQuestions() { return B.questions.filter((q) => q.src === "AL"); }
+  function baseQuestions() { return effectiveBankQuestions(false).filter((q) => q.src !== "AL"); }
+  function alQuestions() { return effectiveBankQuestions(false).filter((q) => q.src === "AL"); }
   function poolQuestions() {
     const custom = loadCustomQuestions();
     if (qPool === "custom") return custom;
     if (qPool === "al") return alQuestions();
     if (qPool === "base") return baseQuestions();
-    return custom.concat(B.questions);
+    return custom.concat(effectiveBankQuestions(false));
   }
 
   function setPool(v) {
     qPool = ["base", "all", "al", "custom"].indexOf(v) === -1 ? "all" : v;
+    showDeletedQ = false;
     lsSet(K.qPool, qPool);
     const a = document.getElementById("qPoolFilter");
     if (a) a.value = qPool;
@@ -387,8 +499,9 @@
 
     const surveyDone = D.survey.filter((s) => lsGet(K.surveyDone(s.id)) === "1").length;
     const typeSet = new Set();
-    B.questions.forEach((q) => { if (getStatus(q.id) > 0) typeSet.add(q.typeId); });
-    const comboTransfer = B.questions.filter((q) => q.src === "C" && getStatus(q.id) === 3).length;
+    const visibleBank = effectiveBankQuestions(false);
+    visibleBank.forEach((q) => { if (getStatus(q.id) > 0) typeSet.add(q.typeId); });
+    const comboTransfer = visibleBank.filter((q) => q.src === "C" && getStatus(q.id) === 3).length;
     const qDone = baseQuestions().filter((q) => lsGet(K.qDone(q.id)) === "1").length;
     const alDone = alQuestions().filter((q) => lsGet(K.qDone(q.id)) === "1").length;
 
@@ -427,9 +540,9 @@
     el("statCombo").textContent = `${m.comboTransfer} / ${D.meta.matrixCells}`;
     el("comboBar").style.width = `${Math.min(100, comboPct)}%`;
 
-    el("statQ").textContent = `${m.qDone} / ${D.meta.totalQ}`;
+    el("statQ").textContent = `${m.qDone} / ${baseQuestions().length}`;
     const qSub = document.getElementById("statQSub");
-    if (qSub) qSub.textContent = `기본 ${D.meta.totalQ} + AL 심화 ${m.alDone} / ${D.meta.alQ}`;
+    if (qSub) qSub.textContent = `기본 ${baseQuestions().length} + AL 심화 ${m.alDone} / ${alQuestions().length}`;
   }
 
   /* ───── Tabs ───── */
@@ -766,8 +879,9 @@
       const combo = `C${pad(idx + 1)}`;
       const cells = [1, 2, 3, 4].map((n) => {
         const qid = `${combo}-0${n}`;
+        const hiddenQ = isBuiltInDeleted(qid);
         const st = getStatus(qid);
-        return `<td><button type="button" class="matrix-cell s${st}" data-practice="${qid}" title="${qid} · ${D.typeStatus[st]}"><span>${st === 3 ? "★" : st === 2 ? "✓" : st === 1 ? "·" : ""}</span></button></td>`;
+        return `<td><button type="button" class="matrix-cell ${hiddenQ ? "hidden-q " : ""}s${hiddenQ ? 0 : st}" data-practice="${qid}" title="${qid}${hiddenQ ? " · 삭제됨" : " · " + D.typeStatus[st]}"><span>${hiddenQ ? "–" : st === 3 ? "★" : st === 2 ? "✓" : st === 1 ? "·" : ""}</span></button></td>`;
       }).join("");
       return `<tr><th class="topic-th">${esc(t.name)}<span class="muted">${esc(combo)}</span></th>${cells}<td><button type="button" class="btn sm" data-combo="${combo}">▶</button></td></tr>`;
     }).join("");
@@ -813,7 +927,7 @@
 
   /* ───── 연속 연습 ───── */
   function startSequence(ids, title) {
-    const valid = ids.filter((id) => QMAP.has(id));
+    const valid = ids.filter((id) => !!getQuestionById(id));
     if (!valid.length) return;
     seq = { ids: valid, idx: 0, title };
     document.getElementById("seqCard").style.display = "block";
@@ -826,7 +940,7 @@
   function renderSequence() {
     const box = document.getElementById("seqBox");
     if (!seq) { box.innerHTML = ""; return; }
-    const q = QMAP.get(seq.ids[seq.idx]);
+    const q = getQuestionById(seq.ids[seq.idx]);
     if (!q) { box.innerHTML = `<p class="muted">질문을 찾을 수 없습니다.</p>`; return; }
     const st = getStatus(q.id);
     const t = TMAP[q.typeId];
@@ -834,6 +948,7 @@
       <div class="seq-progress">${seq.ids.map((id, i) => `<span class="seq-dot ${i < seq.idx ? "done" : i === seq.idx ? "now" : ""}">${i + 1}</span>`).join("")}</div>
       <div class="task-meta">
         <span class="pill mono">${esc(q.id)}</span>
+        ${q.edited ? `<span class="pill edited">수정됨</span>` : ""}
         <span class="pill accent">${esc(topicName(q.topicId))}</span>
         <span class="pill">${esc(D.typeStatus[st])}</span>
       </div>
@@ -905,18 +1020,22 @@
     const src = document.getElementById("qSrcFilter").value;
     const status = document.getElementById("qStatusFilter").value;
     const kw = document.getElementById("qSearch").value.trim().toLowerCase();
-    return poolQuestions().filter((q) => {
+    const deletedView = showDeletedQ;
+    const source = deletedView ? deletedBuiltInQuestions() : poolQuestions();
+    return source.filter((q) => {
       if (topic !== "ALL" && q.topicId !== topic) return false;
       if (type !== "ALL" && q.typeId !== type && !(q.sec || []).includes(type)) return false;
       if (src !== "ALL" && q.src !== src) return false;
-      if (status === "미숙") {
-        if (lsGet(K.qWeak(q.id)) !== "1") return false;
-      } else if (status !== "ALL" && String(getStatus(q.id)) !== status) return false;
-      if (quickMode === "today") {
-        const day = D.days.find((x) => x.date === today);
-        const allowed = new Set();
-        if (day) day.tasks.forEach((t) => (t.practice || []).forEach((id) => allowed.add(id)));
-        if (!allowed.has(q.id)) return false;
+      if (!deletedView) {
+        if (status === "미숙") {
+          if (lsGet(K.qWeak(q.id)) !== "1") return false;
+        } else if (status !== "ALL" && String(getStatus(q.id)) !== status) return false;
+        if (quickMode === "today") {
+          const day = D.days.find((x) => x.date === today);
+          const allowed = new Set();
+          if (day) day.tasks.forEach((t) => (t.practice || []).forEach((id) => allowed.add(id)));
+          if (!allowed.has(q.id)) return false;
+        }
       }
       if (kw) {
         const hay = `${q.id} ${q.q} ${q.ko} ${topicName(q.topicId)} ${q.typeId}`.toLowerCase();
@@ -932,13 +1051,21 @@
     const done = lsGet(K.qDone(q.id)) === "1";
     const errs = getErrors(q.id);
     const attempts = getAttempts(q.id);
-    return `<div class="q-item ${done ? "checked" : ""}" data-qcard="${q.id}">
+    const builtIn = QMAP.has(q.id) && q.src !== "MY";
+    const hiddenQ = builtIn && isBuiltInDeleted(q.id);
+    const edited = builtIn && hasOverride(q.id);
+    const ov = edited ? getQuestionOverride(q.id) : null;
+    const editOpen = openBuiltInEditId === q.id;
+    const delOpen = deleteConfirmBuiltInId === q.id;
+    return `<div class="q-item ${done ? "checked" : ""}${hiddenQ ? " is-deleted-q" : ""}" data-qcard="${q.id}">
       <div class="q-head">
         <input type="checkbox" data-qdone="${q.id}" ${done ? "checked" : ""} aria-label="완료">
         <div class="q-main">
           <div class="task-meta">
             <span class="pill mono">${esc(q.id)}</span>
             ${q.src === "MY" ? `<span class="pill amber">내 질문</span>` : ""}
+            ${edited ? `<span class="pill edited">수정됨</span>` : ""}
+            ${hiddenQ ? `<span class="pill deleted">삭제됨</span>` : ""}
             <span class="pill accent">${esc(topicName(q.topicId))}</span>
             ${typeBadges(q)}
             <span class="pill st${st}">${esc(D.typeStatus[st])}</span>
@@ -952,7 +1079,29 @@
             <button type="button" class="btn sm ${lsGet(K.qWeak(q.id)) === "1" ? "amber-btn" : ""}" data-qweak="${q.id}">${lsGet(K.qWeak(q.id)) === "1" ? "★ 미숙 해제" : "☆ 미숙 표시"}</button>
             ${q.combo ? `<button type="button" class="btn sm" data-combo="${q.combo}">▶ ${q.combo} 연속</button>` : ""}
             ${q.src === "MY" ? `<button type="button" class="btn sm" data-cq-edit="${q.id}">수정</button><button type="button" class="btn sm" data-cq-del="${q.id}">삭제</button>` : ""}
+            ${builtIn && !hiddenQ ? `<button type="button" class="btn sm" data-q-edit="${q.id}">수정</button><button type="button" class="btn sm" data-q-del="${q.id}">삭제</button>` : ""}
+            ${builtIn && hiddenQ ? `<button type="button" class="btn sm accent-btn" data-q-restore="${q.id}">복구</button>` : ""}
           </div>
+          ${builtIn && !hiddenQ ? `<div class="q-edit-box" id="q_edit_${q.id}"${editOpen ? "" : " hidden"}>
+            <div class="card-title"><span>✏️ 질문 수정 (${esc(q.id)})</span></div>
+            <label class="cq-field">
+              <span>질문 <em class="cq-req">*</em></span>
+              <textarea id="q_edit_text_${q.id}" class="input full" rows="2">${esc(q.q)}</textarea>
+            </label>
+            <label class="cq-field">
+              <span>번역 · 의도 · 키워드 (선택)</span>
+              <input type="text" id="q_edit_ko_${q.id}" class="input full" value="${esc(q.ko || "")}">
+            </label>
+            <div class="cq-form-actions">
+              <span class="muted" id="q_edit_msg_${q.id}"></span>
+              <div>
+                ${ov ? `<button type="button" class="btn sm" data-q-ov-reset="${q.id}">원본으로 되돌리기</button>` : ""}
+                <button type="button" class="btn sm" data-q-edit-cancel="${q.id}">취소</button>
+                <button type="button" class="btn primary sm" data-q-edit-save="${q.id}">저장</button>
+              </div>
+            </div>
+          </div>` : ""}
+          ${builtIn && !hiddenQ ? `<div class="cq-del-confirm" id="q_del_${q.id}"${delOpen ? "" : " hidden"}><span>이 질문을 숨길까요? (작성한 답변은 유지됩니다)</span> <button type="button" class="btn sm danger-btn" data-q-del-yes="${q.id}">숨기기</button> <button type="button" class="btn sm" data-q-del-no="${q.id}">취소</button></div>` : ""}
           ${q.src === "MY" ? `<div class="cq-del-confirm" id="cq_del_${q.id}" hidden><span>이 질문과 메모·기록을 삭제할까요?</span> <button type="button" class="btn sm danger-btn" data-cq-del-yes="${q.id}">정말 삭제</button> <button type="button" class="btn sm" data-cq-del-no="${q.id}">취소</button></div>` : ""}
           <div class="hint-box" id="hint_${q.id}" hidden>
             ${q.ko ? `<p><strong>의도·키워드</strong> ${esc(q.ko)}</p>` : ""}
@@ -984,17 +1133,28 @@
     const ps2 = document.getElementById("comboPoolSelect");
     if (ps2) ps2.value = qPool;
     const shown = items.slice(0, qShown);
-    const poolLabel = qPool === "custom"
-      ? `내 질문 ${loadCustomQuestions().length}`
-      : qPool === "al"
-        ? `AL 심화 ${alQuestions().length}`
-        : qPool === "base"
-          ? `기본 ${baseQuestions().length}`
-          : `전체 ${loadCustomQuestions().length + B.questions.length}`;
+    const customLen = loadCustomQuestions().length;
+    const visibleBank = effectiveBankQuestions(false);
+    const delCount = builtInHiddenCount();
+    if (!delCount && showDeletedQ) showDeletedQ = false;
+    const delBtn = document.getElementById("btnShowDeletedQ");
+    if (delBtn) {
+      delBtn.style.display = delCount > 0 || showDeletedQ ? "inline-flex" : "none";
+      delBtn.textContent = `🗑️ 삭제한 질문 (${delCount})`;
+      delBtn.classList.toggle("amber-btn", showDeletedQ);
+    }
+    const poolLabel = showDeletedQ
+      ? `삭제한 질문 ${delCount}`
+      : qPool === "custom"
+        ? `내 질문 ${customLen}`
+        : qPool === "al"
+          ? `AL 심화 ${alQuestions().length}`
+          : qPool === "base"
+            ? `기본 ${baseQuestions().length}`
+            : `전체 ${customLen + visibleBank.length}`;
     const cnt = document.getElementById("qCountPill");
     if (cnt) cnt.textContent = `${poolLabel} · 현재 ${items.length}문항`;
-    const customLen = loadCustomQuestions().length;
-    list.innerHTML = shown.map(questionCard).join("") || `<p class="muted">${qPool === "custom" && !customLen ? "아직 추가한 질문이 없습니다. 위 '➕ 질문 추가' 버튼으로 첫 질문을 등록해 보세요." : quickMode === "today" ? "오늘 날짜에 배정된 연습 질문이 없습니다. 일정에서 오늘 과제를 확인하세요." : (document.getElementById("qStatusFilter").value === "미숙" ? "미숙으로 표시한 문항이 없습니다. 질문 카드의 '☆ 미숙 표시'를 눌러 모오세요." : "조건에 맞는 질문이 없습니다.")}</p>`;
+    list.innerHTML = shown.map(questionCard).join("") || `<p class="muted">${showDeletedQ ? "삭제한 질문이 없습니다." : qPool === "custom" && !customLen ? "아직 추가한 질문이 없습니다. 위 '➕ 질문 추가' 버튼으로 첫 질문을 등록해 보세요." : quickMode === "today" ? "오늘 날짜에 배정된 연습 질문이 없습니다. 일정에서 오늘 과제를 확인하세요." : (document.getElementById("qStatusFilter").value === "미숙" ? "미숙으로 표시한 문항이 없습니다. 질문 카드의 '☆ 미숙 표시'를 눌러 모오세요." : "조건에 맞는 질문이 없습니다.")}</p>`;
     const more = document.getElementById("btnMoreQ");
     more.style.display = items.length > qShown ? "inline-flex" : "none";
     more.textContent = `더 보기 (${qShown} / ${items.length})`;
@@ -1004,7 +1164,7 @@
     if (rq) {
       const q = rq;
       rbox.style.display = "block";
-      rbox.innerHTML = `<div class="task-meta"><span class="pill amber">🎲 무작위 출제</span><span class="pill mono">${esc(q.id)}</span><span class="pill accent">${esc(topicName(q.topicId))}</span>${typeBadges(q)}</div>
+      rbox.innerHTML = `<div class="task-meta"><span class="pill amber">🎲 무작위 출제</span><span class="pill mono">${esc(q.id)}</span>${q.edited ? `<span class="pill edited">수정됨</span>` : ""}<span class="pill accent">${esc(topicName(q.topicId))}</span>${typeBadges(q)}</div>
         <div class="q-en">${esc(q.q)}</div>
         <div class="ref-list"><button type="button" class="btn sm" data-speak="${esc(q.q)}">🔊 듣기</button><button type="button" class="btn sm" data-hint="random">번역·힌트</button></div>
         <div class="hint-box" id="hint_random" hidden>
@@ -1057,7 +1217,7 @@
 
   /* ───── 돌발·롤플레이 ───── */
   function setBlock(set, title, cls) {
-    const qs = set.qs.map((id) => QMAP.get(id)).filter(Boolean);
+    const qs = set.qs.map((id) => getQuestionById(id)).filter(Boolean);
     const statuses = qs.map((q) => getStatus(q.id));
     const cleared = statuses.filter((s) => s === 3).length;
     return `<div class="set-card ${cls}">
@@ -1069,18 +1229,18 @@
 
   function renderSurprise() {
     const uSets = ["U01", "U02", "U03", "U04", "U05"].map((id, i) => {
-      const qs = B.questions.filter((q) => q.src === "U" && q.combo === id);
+      const qs = effectiveBankQuestions(false).filter((q) => q.src === "U" && q.combo === id);
       return setBlock({ id, qs: qs.map((q) => q.id) }, `${id} · ${topicName(id)}`, "surprise");
     }).join("");
     document.getElementById("surpriseSets").innerHTML = uSets;
 
     const rpSets = ["RP01", "RP02", "RP03", "RP04"].map((id) => {
-      const qs = B.questions.filter((q) => q.src === "RP" && q.combo === id);
+      const qs = effectiveBankQuestions(false).filter((q) => q.src === "RP" && q.combo === id);
       return setBlock({ id, qs: qs.map((q) => q.id) }, `${id} · ${topicName(id)}`, "role");
     }).join("");
     document.getElementById("roleSets").innerHTML = rpSets;
 
-    const xs = B.questions.filter((q) => q.src === "X");
+    const xs = effectiveBankQuestions(false).filter((q) => q.src === "X");
     document.getElementById("extraList").innerHTML = xs.map((q) => `
       <div class="set-q clickable" data-practice="${q.id}">
         <span class="pill mono">${esc(q.id)}</span><span class="pill accent">${esc(q.typeId)}</span>
@@ -1362,14 +1522,14 @@
       errs.forEach((e) => { if (counts[e] !== undefined) counts[e] += 1; });
     });
     document.getElementById("errorStats").innerHTML = `
-      <div class="mini-stat"><span>오류 태그가 기록된 질문</span><strong>${evaluated} / ${D.meta.totalQ}</strong></div>
+      <div class="mini-stat"><span>오류 태그가 기록된 질문</span><strong>${evaluated} / ${baseQuestions().length}</strong></div>
       <div class="mini-stat"><span>가장 많은 오류</span><strong>${topError(counts)}</strong></div>`;
 
     document.getElementById("errorTable").innerHTML = `<thead><tr><th>코드</th><th>오류</th><th>기록</th><th>교정 방향</th></tr></thead><tbody>` +
       D.errorTags.map((e) => `<tr><td class="mono">${e.id}</td><td>${esc(e.name)}</td><td class="mono">${counts[e.id]}</td><td>${esc(e.fix)}</td></tr>`).join("") + `</tbody>`;
 
     const rows = D.types.map((t) => {
-      const qs = B.questions.filter((q) => q.typeId === t.id);
+      const qs = effectiveBankQuestions(false).filter((q) => q.typeId === t.id);
       const first = qs.filter((q) => getStatus(q.id) >= 1).length;
       let retry = 0;
       let transfer = 0;
@@ -1412,10 +1572,12 @@
     document.getElementById("topicStatusSummary").innerHTML = topics.map((t, i) => {
       const combo = `C${pad(i + 1)}`;
       const cells = [1, 2, 3, 4].map((n) => {
-        const st = getStatus(`${combo}-0${n}`);
-        return `<span class="mini-cell s${st}" title="${combo}-0${n}">${st === 3 ? "★" : st === 2 ? "✓" : st === 1 ? "·" : ""}</span>`;
+        const qid = `${combo}-0${n}`;
+        const hiddenQ = isBuiltInDeleted(qid);
+        const st = getStatus(qid);
+        return `<span class="mini-cell ${hiddenQ ? "hidden-q " : ""}s${hiddenQ ? 0 : st}" title="${qid}${hiddenQ ? " · 삭제됨" : ""}">${hiddenQ ? "–" : st === 3 ? "★" : st === 2 ? "✓" : st === 1 ? "·" : ""}</span>`;
       }).join("");
-      const cleared = [1, 2, 3, 4].filter((n) => getStatus(`${combo}-0${n}`) === 3).length;
+      const cleared = [1, 2, 3, 4].filter((n) => !isBuiltInDeleted(`${combo}-0${n}`) && getStatus(`${combo}-0${n}`) === 3).length;
       return `<div class="topic-status-row"><span class="topic-name">${esc(t.name)}</span>${cells}<span class="muted">${cleared}/4 변형 확인</span></div>`;
     }).join("");
   }
@@ -2018,7 +2180,7 @@
     if (tabBtn) { goTab(tabBtn.dataset.tab); return; }
     const memoEl = e.target.closest("[data-memo-view],[data-memo-filter],[data-memo-newtag],[data-mc-dir],[data-mc-edit],[data-mc-save],[data-mc-cancel],[data-mc-del],[data-mc-del-yes],[data-mc-del-no]");
     if (memoEl) { handleMemoClick(memoEl); return; }
-    const el = e.target.closest("[data-go-date],[data-jump-tab],[data-video-id],[data-jump-video],[data-practice],[data-combo],[data-note],[data-mock-start],[data-mock-open],[data-mock-review],[data-ref],[data-type-jump],[data-topic-jump],[data-act],[data-hint],[data-speak],[data-seqstatus],[data-seqnext],[data-err],[data-mkerr],[data-mock-diff],[data-ql],[data-qweak],[data-archive-download],[data-cq-edit],[data-cq-del],[data-cq-del-yes],[data-cq-del-no]");
+    const el = e.target.closest("[data-go-date],[data-jump-tab],[data-video-id],[data-jump-video],[data-practice],[data-combo],[data-note],[data-mock-start],[data-mock-open],[data-mock-review],[data-ref],[data-type-jump],[data-topic-jump],[data-act],[data-hint],[data-speak],[data-seqstatus],[data-seqnext],[data-err],[data-mkerr],[data-mock-diff],[data-ql],[data-qweak],[data-archive-download],[data-cq-edit],[data-cq-del],[data-cq-del-yes],[data-cq-del-no],[data-q-edit],[data-q-edit-cancel],[data-q-edit-save],[data-q-ov-reset],[data-q-del],[data-q-del-yes],[data-q-del-no],[data-q-restore]");
     if (!el) return;
     const d = el.dataset;
 
@@ -2045,7 +2207,7 @@
     if (d.jumpVideo) { jumpToVideo(d.jumpVideo); return; }
     if (d.practice) { openQuestion(d.practice); return; }
     if (d.combo) {
-      const set = B.questions.filter((q) => q.combo === d.combo).sort((a, b) => a.id.localeCompare(b.id));
+      const set = effectiveBankQuestions(false).filter((q) => q.combo === d.combo).sort((a, b) => a.id.localeCompare(b.id));
       if (set.length) startSequence(set.map((q) => q.id), `${d.combo} 연속 연습`);
       return;
     }
@@ -2070,6 +2232,7 @@
         return;
       }
       quickMode = "";
+      showDeletedQ = false;
       document.getElementById("qTypeFilter").value = d.typeJump;
       document.getElementById("qTopicFilter").value = "ALL";
       document.getElementById("qSrcFilter").value = "ALL";
@@ -2082,6 +2245,7 @@
     }
     if (d.topicJump) {
       quickMode = "";
+      showDeletedQ = false;
       document.getElementById("qTopicFilter").value = d.topicJump;
       document.getElementById("qTypeFilter").value = "ALL";
       document.getElementById("qSrcFilter").value = "ALL";
@@ -2124,8 +2288,11 @@
       const card = document.querySelector(`[data-qcard="${qid}"]`);
       if (card) {
         const fresh = document.createElement("div");
-        fresh.innerHTML = questionCard(getQuestionById(qid));
-        card.replaceWith(fresh.firstElementChild);
+        const freshQ = getQuestionById(qid);
+        if (freshQ) {
+          fresh.innerHTML = questionCard(freshQ);
+          card.replaceWith(fresh.firstElementChild);
+        }
       }
       renderWeakness();
       return;
@@ -2178,6 +2345,64 @@
       renderQuestions();
       return;
     }
+    if (d.qEdit) {
+      const id = d.qEdit;
+      deleteConfirmBuiltInId = null;
+      if (openBuiltInEditId === id) {
+        openBuiltInEditId = null;
+        const box = document.getElementById(`q_edit_${id}`);
+        if (box) box.hidden = true;
+        return;
+      }
+      if (openBuiltInEditId) {
+        const prev = document.getElementById(`q_edit_${openBuiltInEditId}`);
+        if (prev) prev.hidden = true;
+      }
+      openBuiltInEditId = id;
+      const box = document.getElementById(`q_edit_${id}`);
+      if (box) box.hidden = false;
+      const q = getQuestionById(id);
+      if (q) {
+        const ta = document.getElementById(`q_edit_text_${id}`);
+        const koEl = document.getElementById(`q_edit_ko_${id}`);
+        if (ta) ta.value = q.q;
+        if (koEl) koEl.value = q.ko || "";
+      }
+      const msg = document.getElementById(`q_edit_msg_${id}`);
+      if (msg) msg.textContent = "";
+      return;
+    }
+    if (d.qEditCancel) {
+      const id = d.qEditCancel;
+      if (openBuiltInEditId === id) openBuiltInEditId = null;
+      const box = document.getElementById(`q_edit_${id}`);
+      if (box) box.hidden = true;
+      const msg = document.getElementById(`q_edit_msg_${id}`);
+      if (msg) msg.textContent = "";
+      return;
+    }
+    if (d.qEditSave) { saveBuiltInEdit(d.qEditSave); return; }
+    if (d.qOvReset) {
+      openBuiltInEditId = null;
+      lsSet(K.qOv(d.qOvReset), "");
+      markLocalUpdate(K.qOv(d.qOvReset));
+      refreshQuestionViews();
+      return;
+    }
+    if (d.qDel) {
+      const id = d.qDel;
+      openBuiltInEditId = null;
+      deleteConfirmBuiltInId = deleteConfirmBuiltInId === id ? null : id;
+      renderQuestions();
+      return;
+    }
+    if (d.qDelNo) {
+      if (deleteConfirmBuiltInId === d.qDelNo) deleteConfirmBuiltInId = null;
+      renderQuestions();
+      return;
+    }
+    if (d.qDelYes) { hideBuiltInQuestion(d.qDelYes); return; }
+    if (d.qRestore) { restoreBuiltInQuestion(d.qRestore); return; }
     if (d.archiveDownload) {
       const arc = lsJSON(K.archivedV4, {});
       const blob = new Blob([JSON.stringify({ archivedV4: arc, note: "v4 백업에서 보존한 기록" }, null, 2)], { type: "application/json" });
@@ -2194,10 +2419,12 @@
   }
 
   function openQuestion(qid) {
-    const q = QMAP.get(qid);
+    const q = getQuestionById(qid);
     if (!q) return;
     quickMode = "";
     if (q.combo) { startSequence([qid], `${qid} 단일 연습`); return; }
+    showDeletedQ = isBuiltInDeleted(qid);
+    deleteConfirmBuiltInId = null;
     document.getElementById("qSearch").value = qid;
     document.getElementById("qTopicFilter").value = "ALL";
     document.getElementById("qTypeFilter").value = "ALL";
@@ -2233,8 +2460,11 @@
     const card = document.querySelector(`[data-qcard="${qid}"]`);
     if (card) {
       const fresh = document.createElement("div");
-      fresh.innerHTML = questionCard(QMAP.get(qid));
-      card.replaceWith(fresh.firstElementChild);
+      const freshQ = getQuestionById(qid);
+      if (freshQ) {
+        fresh.innerHTML = questionCard(freshQ);
+        card.replaceWith(fresh.firstElementChild);
+      }
     }
     renderWeakness();
   }
@@ -3077,7 +3307,7 @@
     document.getElementById("qTopicFilter").addEventListener("change", () => { quickMode = ""; qShown = 24; renderQuestions(); });
     document.getElementById("qTypeFilter").addEventListener("change", () => { quickMode = ""; qShown = 24; renderQuestions(); });
     document.getElementById("qSrcFilter").addEventListener("change", () => { quickMode = ""; qShown = 24; renderQuestions(); });
-    document.getElementById("qStatusFilter").addEventListener("change", () => { quickMode = ""; qShown = 24; renderQuestions(); });
+    document.getElementById("qStatusFilter").addEventListener("change", () => { quickMode = ""; showDeletedQ = false; qShown = 24; renderQuestions(); });
     document.getElementById("qSearch").addEventListener("input", () => { quickMode = ""; qShown = 24; renderQuestions(); });
     document.getElementById("btnMoreQ").addEventListener("click", () => { qShown += 24; renderQuestions(); });
     document.getElementById("btnRandomQ").addEventListener("click", () => {
@@ -3086,6 +3316,14 @@
       randomQId = pool.length ? pool[idx].id : null;
       renderQuestions();
       document.getElementById("randomQBox").scrollIntoView({ behavior: "smooth", block: "center" });
+    });
+    document.getElementById("btnShowDeletedQ").addEventListener("click", () => {
+      showDeletedQ = !showDeletedQ;
+      deleteConfirmBuiltInId = null;
+      openBuiltInEditId = null;
+      qShown = 24;
+      renderQuestions();
+      document.getElementById("qList").scrollIntoView({ behavior: "smooth", block: "start" });
     });
     document.getElementById("btnToggleAddQ").addEventListener("click", () => {
       const box = document.getElementById("customQFormBox");
@@ -3098,6 +3336,7 @@
     document.querySelectorAll("[data-quick]").forEach((b) => b.addEventListener("click", () => {
       const v = b.dataset.quick;
       quickMode = v === "today" ? "today" : "";
+      showDeletedQ = false;
       document.getElementById("qTopicFilter").value = "ALL";
       document.getElementById("qTypeFilter").value = "ALL";
       document.getElementById("qSrcFilter").value = v === "role" ? "RP" : v === "surprise" ? "U" : "ALL";

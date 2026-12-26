@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>OPIc IL→AL 학습트래커 v5</title>
-  <link rel="stylesheet" href="style.css?v=20261226a">
+  <link rel="stylesheet" href="style.css?v=20261226b">
 </head>
 <body>
   <div class="app">
@@ -430,6 +430,7 @@
           <input type="text" id="qSearch" class="input" style="flex:1; min-width:140px;" placeholder="질문·ID·키워드 검색">
           <button type="button" class="btn primary sm" id="btnRandomQ">🎲 무작위 출제</button>
           <button type="button" class="btn sm" id="btnToggleAddQ">➕ 질문 추가</button>
+          <button type="button" class="btn sm" id="btnShowDeletedQ" style="display:none;">🗑️ 삭제한 질문 (0)</button>
         </div>
         <div id="customQFormBox" class="cq-form-box" style="display:none;">
           <div class="card-title"><span id="cqFormTitle">➕ 새 질문 추가</span><button type="button" class="btn sm" id="btnCancelCustomQTop">닫기</button></div>
@@ -970,6 +971,6 @@
 
   <script src="data.js?v=20261225d"></script>
   <script src="bank.js?v=20261225d"></script>
-  <script src="app.js?v=20261226a"></script>
+  <script src="app.js?v=20261226b"></script>
 </body>
 </html>

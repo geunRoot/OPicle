@@ -1051,6 +1051,29 @@ textarea.full[data-qmemo] {
   border-color: var(--danger);
 }
 
+/* ── 기존 질문 수정·숨김·복구 ── */
+.pill.edited { background: rgba(99, 102, 241, 0.14); color: #4338ca; }
+.pill.deleted { background: var(--danger-soft); color: var(--danger); }
+@media (prefers-color-scheme: dark) {
+  .pill.edited { color: #a5b4fc; }
+}
+.q-edit-box {
+  margin-top: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-2);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.q-edit-box[hidden] { display: none; }
+.q-edit-box .card-title { margin-bottom: 0; }
+.q-edit-box .cq-form-actions { margin-top: 4px; }
+.q-edit-box .cq-form-actions > .muted { flex: 1 1 100%; }
+.q-item.is-deleted-q { opacity: 0.92; border-style: dashed; }
+.matrix-cell.hidden-q, .mini-cell.hidden-q { opacity: 0.35; }
+
 /* ── 교육 영상 라이브러리 ── */
 .vid-group { margin-top: 16px; }
 .vid-group:first-child { margin-top: 10px; }
