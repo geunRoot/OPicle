@@ -36,6 +36,8 @@
     note: (id) => `opic_v5_note_${id}`,
     qAn: (id) => `opic_v5_q_an_${id}`,
     freeMemo: "opic_v5_free_memo",
+    memoCard: (id) => `opic_v5_mc_${id}`,
+    memoMigrated: "opic_v5_memo_migrated",
     qWeak: (id) => `opic_v5_q_weak_${id}`,
     qPool: "opic_v5_ui_pool",
     alCheck: (id) => `opic_v5_al_check_${id}`,
@@ -54,6 +56,14 @@
 
   const PREFIX = "opic_v5_";
   const CQ_PREFIX = "opic_v5_cq_";
+  const MEMO_CARD_PREFIX = "opic_v5_mc_";
+  const MEMO_TAGS = ["표현", "문법", "스크립트", "오픽 팁", "기타"];
+  const MEMO_LEGACY_TAG = "기존 메모";
+  // 웹 v5는 v4의 opic_free_memo 를 읽지 않는다. v5의 이전 자유 메모 키만 카드로 옮긴다.
+  const MEMO_LEGACY_KEYS = [K.freeMemo];
+  const MEMO_UI_VIEW_KEY = "opic_v5_ui_memo_view";
+  const MEMO_UI_FILTER_KEY = "opic_v5_ui_memo_filter";
+  const MEMO_UI_DRAFT_KEY = "opic_v5_ui_memo_draft";
   function isTrackedKey(k) {
     return typeof k === "string" && k.indexOf(PREFIX) === 0;
   }
@@ -182,6 +192,12 @@
   let timerRunning = false;
   let timerHandle = null;
   let randomQId = null;
+  let memoView = sessionStorage.getItem(MEMO_UI_VIEW_KEY) === "single" ? "single" : "grid";
+  let memoFilter = sessionStorage.getItem(MEMO_UI_FILTER_KEY) || "전체";
+  let memoSingleIndex = 0;
+  let editingMemoId = null;
+  let memoDeleteConfirmId = null;
+  let memoNewTag = MEMO_TAGS[0];
 
   function getStatus(qid) {
     const raw = parseInt(lsGet(K.qStatus(qid), "0"), 10);
@@ -434,9 +450,6 @@
     });
     const active = document.querySelector(".tab-btn.active");
     if (active) active.scrollIntoView({ behavior: "auto", inline: "center", block: "nearest" });
-    if (activeTab === "memo" && typeof resizeFreeMemo === "function") {
-      resizeFreeMemo();
-    }
   }
 
   /* ───── 시작 ───── */
@@ -1607,25 +1620,376 @@
   }
 
   /* ───── init & events ───── */
-  function resizeFreeMemo() {
-    const el = document.getElementById("freeMemoInput");
-    if (!el) return;
-    el.style.height = "auto";
-    el.style.height = Math.max(280, el.scrollHeight + 4) + "px";
+  /* ───── 메모 카드 보드 ───── */
+  function memoCharLen(s) {
+    return Array.from(String(s === null || s === undefined ? "" : s)).length;
   }
 
-  function renderFreeMemo() {
-    const el = document.getElementById("freeMemoInput");
-    const cnt = document.getElementById("freeMemoCount");
-    const val = lsGet(K.freeMemo, "");
-    if (el && document.activeElement !== el) el.value = val;
-    if (cnt) cnt.textContent = val.length.toLocaleString("ko-KR") + "자";
-    resizeFreeMemo();
+  function loadMemoCards() {
+    const out = [];
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (typeof k !== "string" || k.indexOf(MEMO_CARD_PREFIX) !== 0) continue;
+        let obj = null;
+        try { obj = JSON.parse(localStorage.getItem(k) || "null"); } catch (_) { obj = null; }
+        if (!obj || typeof obj !== "object" || Array.isArray(obj)) continue;
+        const id = k.slice(MEMO_CARD_PREFIX.length);
+        const text = typeof obj.text === "string" ? obj.text : "";
+        if (!text.trim()) continue;
+        out.push({
+          id,
+          text,
+          tag: typeof obj.tag === "string" ? obj.tag : "",
+          createdAt: typeof obj.createdAt === "string" ? obj.createdAt : "",
+          updatedAt: typeof obj.updatedAt === "string" ? obj.updatedAt : "",
+          _seq: out.length
+        });
+      }
+    } catch (_) {}
+    out.sort((a, b) => {
+      const ta = Date.parse(a.createdAt || a.updatedAt) || 0;
+      const tb = Date.parse(b.createdAt || b.updatedAt) || 0;
+      if (tb !== ta) return tb - ta;
+      if (b._seq !== a._seq) return b._seq - a._seq; // 같은 밀리초에 추가돼도 나중 카드가 앞에
+      return b.id.localeCompare(a.id);
+    });
+    return out;
+  }
+
+  function nextMemoCardId() {
+    let id = "";
+    for (let tries = 0; tries < 20; tries++) {
+      id = "MC" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+      try { if (localStorage.getItem(K.memoCard(id)) === null) break; } catch (_) { break; }
+    }
+    return id;
+  }
+
+  // 예전 단일 textarea 자유 메모(opic_v5_free_memo)는 지우지 않고 카드 한 장으로 옮긴다.
+  function migrateLegacyFreeMemo() {
+    if (lsGet(K.memoMigrated, "") === "1") return 0;
+    const sources = [];
+    MEMO_LEGACY_KEYS.forEach((k) => {
+      const v = lsGet(k, "");
+      if (v && v.trim() && sources.indexOf(v) === -1) sources.push(v);
+    });
+    if (!sources.length) return 0;
+    const existing = loadMemoCards();
+    let n = 0;
+    sources.forEach((text) => {
+      if (existing.some((c) => c.tag === MEMO_LEGACY_TAG && c.text === text)) return;
+      const id = nextMemoCardId();
+      const now = new Date().toISOString();
+      const card = { id, text, tag: MEMO_LEGACY_TAG, createdAt: now, updatedAt: now };
+      lsSetJSON(K.memoCard(id), card);
+      existing.push(card);
+      n += 1;
+    });
+    lsSet(K.memoMigrated, "1");
+    return n;
+  }
+
+  function memoTagLabel(tag) {
+    return tag ? tag : "태그 없음";
+  }
+
+  function memoTagClass(tag) {
+    const idx = MEMO_TAGS.indexOf(tag);
+    if (idx >= 0) return "memo-tag memo-tag-" + idx;
+    if (tag === MEMO_LEGACY_TAG) return "memo-tag memo-tag-legacy";
+    return "memo-tag memo-tag-none";
+  }
+
+  function memoTagOptionsHtml(current) {
+    const items = MEMO_TAGS.slice();
+    if (current === MEMO_LEGACY_TAG) items.push(MEMO_LEGACY_TAG);
+    if (current && items.indexOf(current) === -1) items.push(current);
+    let html = items.map((t) => `<option value="${esc(t)}"${t === current ? " selected" : ""}>${esc(t)}</option>`).join("");
+    html += `<option value=""${current === "" ? " selected" : ""}>태그 없음</option>`;
+    return html;
+  }
+
+  function fmtMemoTime(iso) {
+    if (!iso) return "";
+    const d = new Date(iso);
+    if (isNaN(d.getTime())) return "";
+    try {
+      const parts = {};
+      new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Asia/Seoul", year: "numeric", month: "2-digit", day: "2-digit",
+        hour: "2-digit", minute: "2-digit", hourCycle: "h23"
+      }).formatToParts(d).forEach((p) => { parts[p.type] = p.value; });
+      if (!parts.month || !parts.day || !parts.hour || !parts.minute) return "";
+      return `${parts.month}/${parts.day} ${parts.hour}:${parts.minute}`;
+    } catch (_) {
+      return "";
+    }
+  }
+
+  function memoFilterList(cards) {
+    const list = ["전체"].concat(MEMO_TAGS);
+    const extra = [];
+    cards.forEach((c) => {
+      if (c.tag && list.indexOf(c.tag) === -1 && extra.indexOf(c.tag) === -1) extra.push(c.tag);
+    });
+    extra.sort((a, b) => (a === MEMO_LEGACY_TAG ? -1 : b === MEMO_LEGACY_TAG ? 1 : 0));
+    return list.concat(extra);
+  }
+
+  function memoCardHtml(c) {
+    const idAttr = esc(c.id);
+    if (editingMemoId === c.id) {
+      return `<article class="memo-card memo-card-editing" data-mc-card="${idAttr}">
+        <div class="memo-card-head">
+          <span class="${memoTagClass(c.tag)}">${esc(memoTagLabel(c.tag))}</span>
+          <span class="memo-card-date">${esc(fmtMemoTime(c.updatedAt || c.createdAt))}</span>
+        </div>
+        <textarea id="mc_edit_text_${idAttr}" class="input full memo-edit-input" data-mc-edit-text="${idAttr}" rows="4">${esc(c.text)}</textarea>
+        <div class="memo-edit-row">
+          <select id="mc_edit_tag_${idAttr}" class="input memo-edit-tag" data-mc-edit-tag="${idAttr}" aria-label="태그">${memoTagOptionsHtml(c.tag)}</select>
+          <span class="muted memo-char-count" id="mc_edit_count_${idAttr}">${memoCharLen(c.text)}자</span>
+          <button type="button" class="btn primary sm" data-mc-save="${idAttr}">저장</button>
+          <button type="button" class="btn sm" data-mc-cancel="${idAttr}">취소</button>
+        </div>
+        <p class="memo-edit-msg" id="mc_edit_msg_${idAttr}"></p>
+      </article>`;
+    }
+    const delOpen = memoDeleteConfirmId === c.id;
+    return `<article class="memo-card" data-mc-card="${idAttr}">
+      <div class="memo-card-head">
+        <span class="${memoTagClass(c.tag)}">${esc(memoTagLabel(c.tag))}</span>
+        <span class="memo-card-date">${esc(fmtMemoTime(c.updatedAt || c.createdAt))}</span>
+      </div>
+      <p class="memo-card-text">${esc(c.text)}</p>
+      <div class="memo-card-foot">
+        <span class="muted memo-card-count">${memoCharLen(c.text)}자</span>
+        <span class="memo-card-actions">
+          <button type="button" class="btn sm" data-mc-edit="${idAttr}">수정</button>
+          <button type="button" class="btn sm danger" data-mc-del="${idAttr}">삭제</button>
+        </span>
+      </div>
+      <div class="memo-del-confirm"${delOpen ? "" : " hidden"}>
+        <span>정말 삭제?</span>
+        <button type="button" class="btn sm danger-btn" data-mc-del-yes="${idAttr}">삭제</button>
+        <button type="button" class="btn sm" data-mc-del-no="${idAttr}">취소</button>
+      </div>
+    </article>`;
+  }
+
+  function renderMemoComposerChips() {
+    const box = document.getElementById("memoNewTags");
+    if (!box) return;
+    const opts = MEMO_TAGS.map((t) => ({ value: t, label: t }));
+    opts.push({ value: "", label: "태그 없음" });
+    box.innerHTML = opts.map((o) => {
+      const on = memoNewTag === o.value;
+      return `<button type="button" class="memo-tag-chip${on ? " active" : ""}" data-memo-newtag="${esc(o.value)}" aria-pressed="${on ? "true" : "false"}">${esc(o.label)}</button>`;
+    }).join("");
+  }
+
+  function renderMemoBoard() {
+    migrateLegacyFreeMemo();
+    const cards = loadMemoCards();
+    const filters = memoFilterList(cards);
+    if (filters.indexOf(memoFilter) === -1) {
+      memoFilter = "전체";
+      try { sessionStorage.setItem(MEMO_UI_FILTER_KEY, memoFilter); } catch (_) {}
+    }
+    const filtered = memoFilter === "전체" ? cards : cards.filter((c) => c.tag === memoFilter);
+    if (!filtered.length) memoSingleIndex = 0;
+    else {
+      if (memoSingleIndex >= filtered.length) memoSingleIndex = filtered.length - 1;
+      if (memoSingleIndex < 0) memoSingleIndex = 0;
+    }
+    if (editingMemoId && !cards.some((c) => c.id === editingMemoId)) editingMemoId = null;
+    if (memoDeleteConfirmId && !cards.some((c) => c.id === memoDeleteConfirmId)) memoDeleteConfirmId = null;
+
+    const countPill = document.getElementById("memoCountPill");
+    if (countPill) countPill.textContent = memoFilter === "전체" ? `${cards.length}장` : `${filtered.length} / ${cards.length}장`;
+
+    renderMemoComposerChips();
+
+    const fbox = document.getElementById("memoTagFilters");
+    if (fbox) {
+      fbox.innerHTML = filters.map((t) => `<button type="button" class="memo-filter-pill${t === memoFilter ? " active" : ""}" data-memo-filter="${esc(t)}" aria-pressed="${t === memoFilter ? "true" : "false"}">${esc(t)}</button>`).join("");
+    }
+
+    document.querySelectorAll("[data-memo-view]").forEach((b) => {
+      const on = b.dataset.memoView === memoView;
+      b.classList.toggle("active", on);
+      b.setAttribute("aria-pressed", on ? "true" : "false");
+    });
+
+    const board = document.getElementById("memoBoard");
+    if (!board) return;
+    if (!filtered.length) {
+      board.innerHTML = `<div class="memo-empty">${cards.length ? `‘${esc(memoFilter)}’ 태그 메모가 아직 없습니다.` : "아직 메모 카드가 없습니다. 위에서 첫 메모를 적어 카드로 추가해 보세요."}</div>`;
+      return;
+    }
+    if (memoView === "single") {
+      const c = filtered[memoSingleIndex];
+      const single = filtered.length < 2;
+      board.innerHTML = `<div class="memo-single">
+        <div class="memo-single-nav">
+          <button type="button" class="btn sm memo-nav-btn" data-mc-dir="prev"${single ? " disabled" : ""}>◀ 이전</button>
+          <span class="memo-single-counter">${memoSingleIndex + 1} / ${filtered.length}</span>
+          <button type="button" class="btn sm memo-nav-btn" data-mc-dir="next"${single ? " disabled" : ""}>다음 ▶</button>
+        </div>
+        <div class="memo-single-card">${memoCardHtml(c)}</div>
+        <p class="muted memo-single-hint">← → 키로도 넘길 수 있습니다.</p>
+      </div>`;
+    } else {
+      board.innerHTML = `<div class="memo-grid">${filtered.map(memoCardHtml).join("")}</div>`;
+    }
+  }
+
+  function setMemoView(view) {
+    memoView = view === "single" ? "single" : "grid";
+    try { sessionStorage.setItem(MEMO_UI_VIEW_KEY, memoView); } catch (_) {}
+    renderMemoBoard();
+  }
+
+  function setMemoFilter(tag) {
+    memoFilter = tag || "전체";
+    memoSingleIndex = 0;
+    editingMemoId = null;
+    memoDeleteConfirmId = null;
+    try { sessionStorage.setItem(MEMO_UI_FILTER_KEY, memoFilter); } catch (_) {}
+    renderMemoBoard();
+  }
+
+  function moveMemoSingle(delta) {
+    if (editingMemoId) return;
+    const cards = loadMemoCards();
+    const filtered = memoFilter === "전체" ? cards : cards.filter((c) => c.tag === memoFilter);
+    if (!filtered.length) return;
+    memoSingleIndex = (memoSingleIndex + delta + filtered.length) % filtered.length;
+    memoDeleteConfirmId = null;
+    renderMemoBoard();
+  }
+
+  function addMemoCard() {
+    const ta = document.getElementById("memoNewInput");
+    const msg = document.getElementById("memoNewMsg");
+    if (!ta) return;
+    const text = ta.value.trim();
+    if (!text) {
+      if (msg) msg.textContent = "메모 내용을 입력해 주세요.";
+      try { ta.focus(); } catch (_) {}
+      return;
+    }
+    const id = nextMemoCardId();
+    const now = new Date().toISOString();
+    const tag = memoNewTag || "";
+    lsSetJSON(K.memoCard(id), { id, text, tag, createdAt: now, updatedAt: now });
+    ta.value = "";
+    try { sessionStorage.removeItem(MEMO_UI_DRAFT_KEY); } catch (_) {}
+    const cnt = document.getElementById("memoNewCount");
+    if (cnt) cnt.textContent = "0자";
+    if (msg) msg.textContent = "카드를 추가했습니다.";
+    if (memoFilter !== "전체" && memoFilter !== tag) {
+      memoFilter = "전체";
+      try { sessionStorage.setItem(MEMO_UI_FILTER_KEY, memoFilter); } catch (_) {}
+    }
+    memoSingleIndex = 0;
+    editingMemoId = null;
+    memoDeleteConfirmId = null;
+    renderMemoBoard();
+  }
+
+  function startMemoEdit(id) {
+    editingMemoId = id;
+    memoDeleteConfirmId = null;
+    renderMemoBoard();
+    setTimeout(() => {
+      const ta = document.getElementById("mc_edit_text_" + id);
+      if (ta) { try { ta.focus(); } catch (_) {} }
+    }, 30);
+  }
+
+  function saveMemoEdit(id) {
+    const ta = document.getElementById("mc_edit_text_" + id);
+    const sel = document.getElementById("mc_edit_tag_" + id);
+    const msg = document.getElementById("mc_edit_msg_" + id);
+    if (!ta) return;
+    const text = ta.value.trim();
+    if (!text) {
+      if (msg) msg.textContent = "메모 내용을 입력해 주세요.";
+      return;
+    }
+    const prev = loadMemoCards().find((c) => c.id === id);
+    if (!prev) { editingMemoId = null; renderMemoBoard(); return; }
+    const prevTime = Date.parse(prev.updatedAt || prev.createdAt || "") || 0;
+    const now = new Date(Math.max(Date.now(), prevTime + 1)).toISOString();
+    lsSetJSON(K.memoCard(id), {
+      id,
+      text,
+      tag: sel ? sel.value : prev.tag,
+      createdAt: prev.createdAt || now,
+      updatedAt: now
+    });
+    editingMemoId = null;
+    renderMemoBoard();
+  }
+
+  function deleteMemoCard(id) {
+    try { localStorage.removeItem(K.memoCard(id)); } catch (_) {}
+    markLocalUpdate(K.memoCard(id));
+    if (editingMemoId === id) editingMemoId = null;
+    if (memoDeleteConfirmId === id) memoDeleteConfirmId = null;
+    renderMemoBoard();
+  }
+
+  function handleMemoClick(el) {
+    const d = el.dataset;
+    if (typeof d.memoView === "string") { setMemoView(d.memoView); return; }
+    if (typeof d.memoFilter === "string") { setMemoFilter(d.memoFilter); return; }
+    if (d.memoNewtag !== undefined) { memoNewTag = d.memoNewtag; renderMemoComposerChips(); return; }
+    if (d.mcDir === "prev") { moveMemoSingle(-1); return; }
+    if (d.mcDir === "next") { moveMemoSingle(1); return; }
+    if (d.mcEdit) { startMemoEdit(d.mcEdit); return; }
+    if (d.mcCancel) { editingMemoId = null; renderMemoBoard(); return; }
+    if (d.mcSave) { saveMemoEdit(d.mcSave); return; }
+    if (d.mcDel) { memoDeleteConfirmId = d.mcDel; editingMemoId = null; renderMemoBoard(); return; }
+    if (d.mcDelNo) { memoDeleteConfirmId = null; renderMemoBoard(); return; }
+    if (d.mcDelYes) { deleteMemoCard(d.mcDelYes); return; }
+  }
+
+  function memoKeyHandler(e) {
+    const t = e.target;
+    if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && t) {
+      if (t.id === "memoNewInput") { e.preventDefault(); addMemoCard(); return; }
+      if (t.dataset && t.dataset.mcEditText) { e.preventDefault(); saveMemoEdit(t.dataset.mcEditText); return; }
+    }
+    if (activeTab !== "memo" || memoView !== "single") return;
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    if (e.altKey || e.ctrlKey || e.metaKey) return;
+    const tag = t && t.tagName ? String(t.tagName).toUpperCase() : "";
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (t && t.isContentEditable)) return;
+    if (editingMemoId) return;
+    e.preventDefault();
+    moveMemoSingle(e.key === "ArrowLeft" ? -1 : 1);
+  }
+
+  function initMemoBoard() {
+    const addBtn = document.getElementById("btnMemoAdd");
+    if (addBtn) addBtn.addEventListener("click", addMemoCard);
+    const ta = document.getElementById("memoNewInput");
+    if (ta) {
+      try {
+        const draft = sessionStorage.getItem(MEMO_UI_DRAFT_KEY);
+        if (draft && !ta.value) ta.value = draft;
+      } catch (_) {}
+      const cnt = document.getElementById("memoNewCount");
+      if (cnt) cnt.textContent = memoCharLen(ta.value) + "자";
+    }
+    document.addEventListener("keydown", memoKeyHandler);
   }
 
   function renderAll() {
     renderHeader();
-    renderFreeMemo();
+    renderMemoBoard();
     renderStart();
     renderTodayCard();
     renderCalendar();
@@ -1652,6 +2016,8 @@
   function clickHandler(e) {
     const tabBtn = e.target.closest(".tab-btn");
     if (tabBtn) { goTab(tabBtn.dataset.tab); return; }
+    const memoEl = e.target.closest("[data-memo-view],[data-memo-filter],[data-memo-newtag],[data-mc-dir],[data-mc-edit],[data-mc-save],[data-mc-cancel],[data-mc-del],[data-mc-del-yes],[data-mc-del-no]");
+    if (memoEl) { handleMemoClick(memoEl); return; }
     const el = e.target.closest("[data-go-date],[data-jump-tab],[data-video-id],[data-jump-video],[data-practice],[data-combo],[data-note],[data-mock-start],[data-mock-open],[data-mock-review],[data-ref],[data-type-jump],[data-topic-jump],[data-act],[data-hint],[data-speak],[data-seqstatus],[data-seqnext],[data-err],[data-mkerr],[data-mock-diff],[data-ql],[data-qweak],[data-archive-download],[data-cq-edit],[data-cq-del],[data-cq-del-yes],[data-cq-del-no]");
     if (!el) return;
     const d = el.dataset;
@@ -1961,6 +2327,19 @@
   function inputHandler(e) {
     const el = e.target;
     const d = el.dataset;
+    if (el.id === "memoNewInput") {
+      const cnt = document.getElementById("memoNewCount");
+      if (cnt) cnt.textContent = memoCharLen(el.value) + "자";
+      const msg = document.getElementById("memoNewMsg");
+      if (msg) msg.textContent = "";
+      try { sessionStorage.setItem(MEMO_UI_DRAFT_KEY, el.value); } catch (_) {}
+      return;
+    }
+    if (d.mcEditText) {
+      const cnt = document.getElementById("mc_edit_count_" + d.mcEditText);
+      if (cnt) cnt.textContent = memoCharLen(el.value) + "자";
+      return;
+    }
     if (d.minTask) {
       let v = parseInt(el.value, 10);
       if (isNaN(v) || v < 0) v = "";
@@ -2655,52 +3034,21 @@
     if (v5keys.length || (keys.length === 1 && keys[0] === K.freeMemo)) {
       const tracked = keys.filter(isSyncableKey);
       tracked.forEach((k) => { if (typeof obj[k] === "string") lsSet(k, obj[k]); });
+      const legacyImported = MEMO_LEGACY_KEYS.some((k) => typeof obj[k] === "string" && obj[k].trim());
+      if (legacyImported && obj[K.memoMigrated] !== "1") lsSet(K.memoMigrated, "");
       return { ok: true, message: `✅ v5 백업 ${tracked.length}개 항목을 불러왔습니다.` };
     }
     const v4keys = keys.filter((k) => k.indexOf("opic_") === 0);
     if (!v4keys.length) return { ok: false, message: "⚠️ 이 앱의 백업 파일이 아닙니다(opic_ 또는 opic_v5_ 키가 없음)." };
     const res = v4ToV5Migration(obj);
+    if (typeof obj.opic_free_memo === "string" && obj.opic_free_memo.trim()) lsSet(K.memoMigrated, "");
     const merged = Object.assign({}, lsJSON(K.archivedV4, {}), res.archived);
     lsSetJSON(K.archivedV4, merged);
     lsSetJSON(K.migrationInfo, { at: new Date().toISOString(), applied: res.applied, held: res.held });
     return { ok: true, message: `✅ v4 백업을 확인했습니다. 같은 내용 ${res.applied}개 항목을 이어받고, 의미가 바뀐 ${res.held}개 항목은 archivedV4에 보존했습니다. 변경된 주제·문항·과제의 완료 상태는 새 기록으로 승계하지 않았습니다.` };
   }
 
-  /* ───── 자유 메모 ───── */
-  function initFreeMemo() {
-    const fm = document.getElementById("freeMemoInput");
-    if (fm) {
-      const saveMemo = () => {
-        lsSet(K.freeMemo, fm.value);
-        const cnt = document.getElementById("freeMemoCount");
-        if (cnt) cnt.textContent = fm.value.length.toLocaleString("ko-KR") + "자";
-        resizeFreeMemo();
-      };
-      fm.addEventListener("input", saveMemo);
-      fm.addEventListener("change", saveMemo);
-    }
-    const fmClear = document.getElementById("btnFreeMemoClear");
-    if (fmClear) fmClear.addEventListener("click", () => {
-      if (!lsGet(K.freeMemo, "")) return;
-      const box = document.getElementById("memoClearConfirm");
-      if (box) box.style.display = "block";
-    });
-    const fmClearYes = document.getElementById("memoClearYes");
-    if (fmClearYes) fmClearYes.addEventListener("click", () => {
-      lsSet(K.freeMemo, "");
-      const el = document.getElementById("freeMemoInput");
-      if (el) el.value = "";
-      const box = document.getElementById("memoClearConfirm");
-      if (box) box.style.display = "none";
-      renderFreeMemo();
-    });
-    const fmClearNo = document.getElementById("memoClearNo");
-    if (fmClearNo) fmClearNo.addEventListener("click", () => {
-      const box = document.getElementById("memoClearConfirm");
-      if (box) box.style.display = "none";
-    });
-  }
-
+  /* ───── 메모 카드 보드 초기화 · 저장 · 초기화 ───── */
   function setupStaticHandlers() {
     document.getElementById("btnStartGuide").addEventListener("click", () => {
       document.getElementById("guideBox").scrollIntoView({ behavior: "smooth", block: "start" });
@@ -2922,7 +3270,7 @@
 
   setupStaticHandlers();
   setupTabsScroll();
-  initFreeMemo();
+  initMemoBoard();
   initGistSync();
   buildQuestionFilters();
   applyTab();

@@ -836,7 +836,6 @@ textarea.full[data-qmemo] {
 .expr-card { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; }
 .expr-card-main { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; min-width: 0; }
 .expr-en { font-size: 14.5px; font-weight: 700; line-height: 1.45; color: var(--text); word-break: break-word; }
-.free-memo-area { min-height: 280px; overflow: hidden; resize: none; line-height: 1.65; font-size: 14.5px; padding: 12px; }
 
 .mock-lock-card { border: 1px solid var(--border); border-radius: 10px; padding: 9px 11px; margin-bottom: 8px; background: var(--surface-2); }
 .mock-lock-card summary { cursor: pointer; font-size: 13.5px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
@@ -1091,4 +1090,147 @@ textarea.full[data-qmemo] {
   font-size: 12px;
   margin: 1px 2px;
 }
+
+/* ── 메모 카드 보드 ── */
+.memo-new-input { min-height: 84px; resize: vertical; line-height: 1.55; font-size: 14px; width: 100%; }
+.memo-compose-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 8px; }
+.memo-tag-chips { display: flex; gap: 6px; flex-wrap: wrap; flex: 1 1 220px; min-width: 0; }
+.memo-tag-chip {
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--muted);
+  border-radius: 999px;
+  padding: 7px 12px;
+  min-height: 36px;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.memo-tag-chip.active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+.memo-char-count { font-size: 12px; white-space: nowrap; }
+.memo-msg { margin: 6px 0 0; font-size: 12px; color: var(--accent); min-height: 0; }
+.memo-msg:empty { display: none; }
+.memo-toolbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+.memo-view-toggle {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.memo-view-btn {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  border-radius: 7px;
+  padding: 7px 12px;
+  min-height: 36px;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.memo-view-btn.active { background: var(--surface); color: var(--accent); box-shadow: var(--shadow); }
+.memo-filter-pills { display: flex; gap: 6px; flex-wrap: wrap; min-width: 0; }
+.memo-filter-pill {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--muted);
+  border-radius: 999px;
+  padding: 6px 11px;
+  min-height: 32px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.memo-filter-pill.active { background: var(--accent); border-color: var(--accent); color: #ffffff; }
+@media (prefers-color-scheme: dark) {
+  .memo-filter-pill.active { color: #0b1416; }
+}
+.memo-grid { display: grid; grid-template-columns: 1fr; gap: 10px; align-items: start; }
+@media (min-width: 600px) {
+  .memo-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (min-width: 920px) {
+  .memo-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+.memo-card {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.memo-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.memo-card-date { font-size: 11.5px; color: var(--muted); font-family: 'JetBrains Mono', monospace; white-space: nowrap; }
+.memo-tag {
+  display: inline-flex;
+  align-items: center;
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--muted);
+  border: 1px solid var(--border);
+}
+.memo-tag-0 { background: var(--accent-soft); color: var(--accent); border-color: transparent; }
+.memo-tag-1 { background: rgba(14, 165, 233, 0.14); color: #0369a1; border-color: transparent; }
+.memo-tag-2 { background: var(--amber-soft); color: var(--amber); border-color: transparent; }
+.memo-tag-3 { background: rgba(147, 51, 234, 0.12); color: #7e22ce; border-color: transparent; }
+.memo-tag-4 { background: var(--surface); color: var(--muted); }
+.memo-tag-legacy { background: var(--danger-soft); color: var(--danger); border-color: transparent; }
+.memo-tag-none { background: var(--surface); color: var(--muted); }
+@media (prefers-color-scheme: dark) {
+  .memo-tag-1 { color: #38bdf8; }
+  .memo-tag-3 { color: #c084fc; }
+}
+.memo-card-text {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+.memo-card-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-top: auto; }
+.memo-card-count { font-size: 12px; }
+.memo-card-actions { display: inline-flex; gap: 6px; }
+.memo-del-confirm {
+  margin-top: 2px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 12.5px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.memo-del-confirm[hidden] { display: none; }
+.memo-empty {
+  padding: 26px 14px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 13.5px;
+  border: 1px dashed var(--border);
+  border-radius: 12px;
+}
+.memo-single { display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.memo-single-nav { display: flex; align-items: center; justify-content: center; gap: 12px; width: 100%; }
+.memo-single-counter { font-family: 'JetBrains Mono', monospace; font-weight: 700; font-size: 13px; color: var(--muted); min-width: 52px; text-align: center; }
+.memo-single-card { width: 100%; max-width: 640px; }
+.memo-single-card .memo-card { padding: 18px; background: var(--surface); box-shadow: var(--shadow); border-radius: var(--radius); }
+.memo-single-card .memo-card-text { font-size: 16px; line-height: 1.7; min-height: 120px; }
+.memo-single-hint { margin: 0; font-size: 12px; }
+.memo-edit-input { min-height: 96px; line-height: 1.55; font-size: 14px; width: 100%; resize: vertical; }
+.memo-edit-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.memo-edit-tag { min-width: 96px; padding: 6px 8px; font-size: 12.5px; }
+.memo-edit-msg { margin: 0; font-size: 12px; color: var(--danger); min-height: 0; }
+.memo-edit-msg:empty { display: none; }
+.memo-nav-btn { min-height: 38px; }
 
