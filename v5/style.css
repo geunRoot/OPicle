@@ -1045,6 +1045,26 @@ textarea.full[data-qmemo] {
   flex-wrap: wrap;
 }
 .cq-del-confirm[hidden] { display: none; }
+.cq-form-box[hidden] { display: none; }
+#btnCancelCustomTopic[hidden] { display: none; }
+
+/* ── 내 주제 (custom topics) ── */
+.ct-box .ct-preview { margin: 0; font-size: 12.5px; color: var(--muted); }
+.ct-list { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+.ct-item {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 10px 12px;
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ct-item-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.ct-item-name { font-weight: 700; font-size: 14px; word-break: break-word; }
+.ct-item-actions { display: flex; gap: 6px; margin-left: auto; }
+.ct-item .cq-del-confirm { margin-top: 0; }
+.ct-empty { margin: 4px 0 0; font-size: 12.5px; color: var(--muted); }
 .danger-btn {
   background: var(--danger);
   color: #fff;

@@ -48,6 +48,7 @@
     customQ: (id) => `opic_v5_cq_${id}`,
     qOv: (id) => `opic_v5_q_ov_${id}`,
     qDel: (id) => `opic_v5_q_del_${id}`,
+    customTopic: (id) => `opic_v5_ct_${id}`,
     migrationInfo: "opic_v5_migration_info",
     schema: "opic_v5_schema",
     gistToken: "opic_v5_gist_token",
@@ -59,6 +60,7 @@
   const PREFIX = "opic_v5_";
   const CQ_PREFIX = "opic_v5_cq_";
   const MEMO_CARD_PREFIX = "opic_v5_mc_";
+  const CT_PREFIX = "opic_v5_ct_";
   const MEMO_TAGS = ["표현", "문법", "스크립트", "오픽 팁", "기타"];
   const MEMO_LEGACY_TAG = "기존 메모";
   // 웹 v5는 v4의 opic_free_memo 를 읽지 않는다. v5의 이전 자유 메모 키만 카드로 옮긴다.
@@ -186,6 +188,9 @@
   let qPool = lsGet(K.qPool, "all");
   if (["base", "all", "al", "custom"].indexOf(qPool) === -1) qPool = "all";
   let editingCustomQId = null;
+  let editingCustomTopicId = null;
+  let ctDeleteConfirmId = null;
+  let ctDeleteBlockedId = null;
   let seq = null;
   let mock = null;
   let mockTicker = null;
@@ -224,7 +229,8 @@
   }
 
   function topicName(id) {
-    return TOPICMAP[id] ? TOPICMAP[id].name : id;
+    const t = getTopicById(id);
+    return t ? t.name : id;
   }
 
   function typeName(id) {
@@ -278,6 +284,97 @@
       }
     } catch (_) {}
     return `MY${String(max + 1).padStart(3, "0")}`;
+  }
+
+  /* ───── 내 주제 (custom topics) ───── */
+  const TOPIC_KIND_META = {
+    topic: { label: "일반", group: "내 주제", category: "내 주제" },
+    surprise: { label: "돌발", group: "돌발", category: "돌발" },
+    role: { label: "롤플레이", group: "역할", category: "롤플레이" }
+  };
+
+  function topicKindMeta(kind) {
+    return TOPIC_KIND_META[kind] || TOPIC_KIND_META.topic;
+  }
+
+  function loadCustomTopics() {
+    const out = [];
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (typeof k !== "string" || k.indexOf(CT_PREFIX) !== 0) continue;
+        const obj = lsJSON(k, null);
+        if (!obj || typeof obj !== "object" || Array.isArray(obj)) continue;
+        const id = String(obj.id || k.slice(CT_PREFIX.length));
+        if (!/^CT\d+$/.test(id)) continue;
+        if (typeof obj.name !== "string" || !obj.name.trim()) continue;
+        const kind = TOPIC_KIND_META[obj.kind] ? obj.kind : "topic";
+        const meta = topicKindMeta(kind);
+        out.push({
+          id,
+          name: obj.name.trim(),
+          kind,
+          group: meta.group,
+          category: meta.category,
+          custom: true,
+          createdAt: obj.createdAt || "",
+          updatedAt: obj.updatedAt || ""
+        });
+      }
+    } catch (_) {}
+    out.sort((a, b) => String(a.id).localeCompare(String(b.id)));
+    return out;
+  }
+
+  function getAllTopics() {
+    return D.topics.concat(loadCustomTopics());
+  }
+
+  function getTopicById(id) {
+    if (TOPICMAP[id]) return TOPICMAP[id];
+    return loadCustomTopics().find((t) => t.id === id) || null;
+  }
+
+  function nextCustomTopicId() {
+    let max = 0;
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (typeof k !== "string" || k.indexOf(CT_PREFIX) !== 0) continue;
+        const m = k.slice(CT_PREFIX.length).match(/^CT(\d+)$/);
+        if (m) max = Math.max(max, parseInt(m[1], 10));
+      }
+    } catch (_) {}
+    return `CT${String(max + 1).padStart(3, "0")}`;
+  }
+
+  function applyTopicSuffix(name, kind) {
+    const trimmed = String(name === null || name === undefined ? "" : name).trim();
+    if (!trimmed) return "";
+    if (kind === "surprise") return /\(\s*돌발\s*\)$/.test(trimmed) ? trimmed : `${trimmed}(돌발)`;
+    if (kind === "role") return /\(\s*롤플레이\s*\)$/.test(trimmed) ? trimmed : `${trimmed}(롤플레이)`;
+    return trimmed;
+  }
+
+  function stripTopicSuffix(name, kind) {
+    let n = String(name === null || name === undefined ? "" : name).trim();
+    if (kind === "surprise") n = n.replace(/\s*\(\s*돌발\s*\)$/, "").trim();
+    else if (kind === "role") n = n.replace(/\s*\(\s*롤플레이\s*\)$/, "").trim();
+    return n;
+  }
+
+  function findDuplicateTopic(finalName, excludeId) {
+    const key = String(finalName === null || finalName === undefined ? "" : finalName).trim().toLowerCase();
+    if (!key) return null;
+    return getAllTopics().find((t) => t.id !== excludeId && String(t.name || "").trim().toLowerCase() === key) || null;
+  }
+
+  function countQuestionsForTopic(topicId) {
+    if (!topicId) return 0;
+    let n = 0;
+    B.questions.forEach((q) => { if (q.topicId === topicId) n += 1; });
+    loadCustomQuestions().forEach((q) => { if (q.topicId === topicId) n += 1; });
+    return n;
   }
 
   /* ───── 기존 질문 수정·숨김(소프트 삭제)·복구 ───── */
@@ -455,6 +552,193 @@
       lsSet(K.qPool, qPool);
     }
     renderQuestions();
+  }
+
+  /* ───── 내 주제 UI (추가·수정·삭제) ───── */
+  function renderCustomTopicPreview() {
+    const nameEl = document.getElementById("ctName");
+    const kindEl = document.getElementById("ctKind");
+    const prev = document.getElementById("ctPreview");
+    if (!nameEl || !kindEl || !prev) return;
+    const raw = String(nameEl.value || "").trim();
+    const kind = TOPIC_KIND_META[kindEl.value] ? kindEl.value : "topic";
+    prev.textContent = raw ? `저장될 이름: ${applyTopicSuffix(raw, kind)}` : "저장될 이름: (이름을 입력하세요)";
+  }
+
+  function resetCustomTopicForm() {
+    editingCustomTopicId = null;
+    const nameEl = document.getElementById("ctName");
+    if (nameEl) nameEl.value = "";
+    const kindEl = document.getElementById("ctKind");
+    if (kindEl) kindEl.value = "topic";
+    const title = document.getElementById("ctFormTitle");
+    if (title) title.textContent = "➕ 새 주제 추가";
+    const save = document.getElementById("btnSaveCustomTopic");
+    if (save) save.textContent = "추가";
+    const cancel = document.getElementById("btnCancelCustomTopic");
+    if (cancel) cancel.hidden = true;
+    const msg = document.getElementById("ctMsg");
+    if (msg) msg.textContent = "";
+    renderCustomTopicPreview();
+  }
+
+  function renderCustomTopicList() {
+    const box = document.getElementById("ctList");
+    if (!box) return;
+    const topics = loadCustomTopics();
+    if (!topics.length) {
+      box.innerHTML = `<p class="ct-empty muted">아직 추가한 주제가 없습니다. 위에서 첫 주제를 추가해 보세요.</p>`;
+      return;
+    }
+    box.innerHTML = topics.map((t) => {
+      const meta = topicKindMeta(t.kind);
+      const linked = countQuestionsForTopic(t.id);
+      const delOpen = ctDeleteConfirmId === t.id;
+      const blocked = ctDeleteBlockedId === t.id;
+      const pillCls = t.kind === "surprise" ? "pill amber" : t.kind === "role" ? "pill accent" : "pill";
+      const idAttr = esc(t.id);
+      return `<div class="ct-item" data-ct-item="${idAttr}">
+        <div class="ct-item-row">
+          <span class="${pillCls}">${esc(meta.label)}</span>
+          <span class="ct-item-name">${esc(t.name)}</span>
+          <span class="pill">질문 ${linked}개</span>
+          <span class="ct-item-actions">
+            <button type="button" class="btn sm" data-ct-edit="${idAttr}">수정</button>
+            <button type="button" class="btn sm danger" data-ct-del="${idAttr}">삭제</button>
+          </span>
+        </div>
+        <div class="cq-del-confirm" id="ct_confirm_${idAttr}"${delOpen ? "" : " hidden"}>
+          <span>이 주제를 삭제할까요?</span>
+          <button type="button" class="btn sm danger-btn" data-ct-del-yes="${idAttr}">삭제</button>
+          <button type="button" class="btn sm" data-ct-del-no="${idAttr}">취소</button>
+        </div>
+        <div class="cq-del-confirm ct-blocked" id="ct_block_${idAttr}"${blocked ? "" : " hidden"}>연결된 질문이 ${linked}개 있어 삭제할 수 없어요. 먼저 질문을 다른 주제로 옮기거나 삭제해 주세요.</div>
+      </div>`;
+    }).join("");
+  }
+
+  function openCustomTopicBox() {
+    const box = document.getElementById("customTopicBox");
+    if (!box) return;
+    box.hidden = false;
+    renderCustomTopicList();
+    setTimeout(() => { try { const n = document.getElementById("ctName"); if (n) n.focus(); } catch (_) {} }, 50);
+  }
+
+  function closeCustomTopicBox() {
+    const box = document.getElementById("customTopicBox");
+    if (box) box.hidden = true;
+    ctDeleteConfirmId = null;
+    ctDeleteBlockedId = null;
+    resetCustomTopicForm();
+  }
+
+  function startCustomTopicEdit(id) {
+    const t = getTopicById(id);
+    if (!t || !t.custom) return;
+    editingCustomTopicId = id;
+    ctDeleteConfirmId = null;
+    ctDeleteBlockedId = null;
+    const nameEl = document.getElementById("ctName");
+    const kindEl = document.getElementById("ctKind");
+    if (nameEl) nameEl.value = stripTopicSuffix(t.name, t.kind);
+    if (kindEl) kindEl.value = TOPIC_KIND_META[t.kind] ? t.kind : "topic";
+    const title = document.getElementById("ctFormTitle");
+    if (title) title.textContent = `✏️ 주제 수정 (${id})`;
+    const save = document.getElementById("btnSaveCustomTopic");
+    if (save) save.textContent = "저장";
+    const cancel = document.getElementById("btnCancelCustomTopic");
+    if (cancel) cancel.hidden = false;
+    const msg = document.getElementById("ctMsg");
+    if (msg) msg.textContent = "";
+    renderCustomTopicPreview();
+    renderCustomTopicList();
+    try { if (nameEl) nameEl.focus(); } catch (_) {}
+  }
+
+  function saveCustomTopicForm() {
+    const nameEl = document.getElementById("ctName");
+    const kindEl = document.getElementById("ctKind");
+    const msg = document.getElementById("ctMsg");
+    const raw = nameEl ? String(nameEl.value || "").trim() : "";
+    if (!raw) {
+      if (msg) msg.textContent = "주제 이름을 입력해 주세요.";
+      return;
+    }
+    const kind = kindEl && TOPIC_KIND_META[kindEl.value] ? kindEl.value : "topic";
+    const meta = topicKindMeta(kind);
+    const finalName = applyTopicSuffix(raw, kind);
+    const isEdit = !!editingCustomTopicId;
+    const id = isEdit ? editingCustomTopicId : nextCustomTopicId();
+    const dup = findDuplicateTopic(finalName, isEdit ? id : null);
+    if (dup) {
+      if (msg) msg.textContent = `같은 이름의 주제가 이미 있습니다: ${dup.name}`;
+      return;
+    }
+    const now = new Date().toISOString();
+    const prev = isEdit ? lsJSON(K.customTopic(id), {}) : {};
+    lsSetJSON(K.customTopic(id), {
+      id,
+      name: finalName,
+      kind,
+      group: meta.group,
+      category: meta.category,
+      createdAt: prev && prev.createdAt ? prev.createdAt : now,
+      updatedAt: now
+    });
+    markLocalUpdate(K.customTopic(id));
+    resetCustomTopicForm();
+    ctDeleteConfirmId = null;
+    ctDeleteBlockedId = null;
+    populateTopicSelect();
+    renderCustomTopicList();
+    refreshTopicViews();
+  }
+
+  function requestCustomTopicDelete(id) {
+    const t = getTopicById(id);
+    if (!t || !t.custom) return;
+    const linked = countQuestionsForTopic(id);
+    ctDeleteBlockedId = linked > 0 ? id : null;
+    ctDeleteConfirmId = linked > 0 ? null : id;
+    renderCustomTopicList();
+  }
+
+  function cancelCustomTopicDelete(id) {
+    if (ctDeleteConfirmId === id) ctDeleteConfirmId = null;
+    if (ctDeleteBlockedId === id) ctDeleteBlockedId = null;
+    renderCustomTopicList();
+  }
+
+  function confirmCustomTopicDelete(id) {
+    const t = getTopicById(id);
+    if (!t || !t.custom) return;
+    const linked = countQuestionsForTopic(id);
+    if (linked > 0) {
+      ctDeleteBlockedId = id;
+      ctDeleteConfirmId = null;
+      renderCustomTopicList();
+      return;
+    }
+    try { localStorage.removeItem(K.customTopic(id)); } catch (_) {}
+    markLocalUpdate(K.customTopic(id));
+    ctDeleteConfirmId = null;
+    ctDeleteBlockedId = null;
+    if (editingCustomTopicId === id) resetCustomTopicForm();
+    const sel = document.getElementById("qTopicFilter");
+    if (sel && sel.value === id) sel.value = "ALL";
+    const cq = document.getElementById("cqTopic");
+    if (cq && cq.value === id) cq.value = "BG00";
+    populateTopicSelect();
+    renderCustomTopicList();
+    refreshTopicViews();
+  }
+
+  function refreshTopicViews() {
+    renderQuestions();
+    renderSurprise();
+    renderWeakness();
+    if (seq) renderSequence();
   }
 
   function baseQuestions() { return effectiveBankQuestions(false).filter((q) => q.src !== "AL"); }
@@ -873,7 +1157,7 @@
 
   /* ───── 콤보 ───── */
   function renderCombo() {
-    const topics = D.topics.filter((t) => t.kind === "topic" && t.id !== "BG00");
+    const topics = getAllTopics().filter((t) => t.kind === "topic" && t.id !== "BG00" && t.combo);
     const head = `<thead><tr><th>주제</th><th>T01 묘사</th><th>T02 습관</th><th>T03 경험</th><th>T04 비교</th><th>3연속</th></tr></thead>`;
     const rows = topics.map((t, idx) => {
       const combo = `C${pad(idx + 1)}`;
@@ -902,7 +1186,7 @@
 
     const alBox = document.getElementById("alList");
     if (alBox) {
-      const topics = D.topics.filter((t) => t.combo);
+      const topics = getAllTopics().filter((t) => t.combo);
       alBox.innerHTML = topics.map((t) => {
         const aqs = alQuestions().filter((q) => q.comboId === t.combo.replace("C", "AL"));
         const done = aqs.filter((q) => getStatus(q.id) === 3).length;
@@ -976,41 +1260,56 @@
 
   /* ───── 질문 은행 ───── */
   function buildQuestionFilters() {
-    const topicSel = document.getElementById("qTopicFilter");
+    populateTopicSelect({ qTopicFilterValue: "ALL", cqTopicValue: "BG00" });
+
+    const typeSel = document.getElementById("qTypeFilter");
+    typeSel.innerHTML = `<option value="ALL">전체 유형 (T00~T10)</option>` +
+      D.types.map((t) => `<option value="${t.id}">${t.id} ${esc(t.ko)}</option>`).join("");
+    typeSel.value = "ALL";
+
+    const cqType = document.getElementById("cqType");
+    if (cqType) {
+      cqType.innerHTML = D.types.map((t) => `<option value="${t.id}">${t.id} ${esc(t.ko)}</option>`).join("");
+      cqType.value = "T01";
+    }
+  }
+
+  function topicOptionsHtml(selectedId) {
     const groups = [
       { label: "15개 학습 주제", kind: "topic" },
       { label: "돌발", kind: "surprise" },
       { label: "롤플레이", kind: "role" }
     ];
-    let html = `<option value="ALL">전체 주제</option>`;
+    const topics = getAllTopics();
+    let html = "";
     groups.forEach((g) => {
       html += `<optgroup label="${g.label}">`;
-      D.topics.filter((t) => t.kind === g.kind).forEach((t) => { html += `<option value="${t.id}">${esc(t.name)}</option>`; });
+      topics.filter((t) => t.kind === g.kind).forEach((t) => {
+        html += `<option value="${esc(t.id)}"${t.id === selectedId ? " selected" : ""}>${esc(t.name)}</option>`;
+      });
       html += `</optgroup>`;
     });
-    topicSel.innerHTML = html;
+    return html;
+  }
 
-    const typeSel = document.getElementById("qTypeFilter");
-    typeSel.innerHTML = `<option value="ALL">전체 유형 (T00~T10)</option>` +
-      D.types.map((t) => `<option value="${t.id}">${t.id} ${esc(t.ko)}</option>`).join("");
-
+  function populateTopicSelect(opts) {
+    const options = opts || {};
+    const all = getAllTopics();
+    const topicSel = document.getElementById("qTopicFilter");
+    if (topicSel) {
+      const prev = options.qTopicFilterValue !== undefined ? options.qTopicFilterValue : topicSel.value;
+      const valid = prev === "ALL" || all.some((t) => t.id === prev);
+      const next = valid ? prev : "ALL";
+      topicSel.innerHTML = `<option value="ALL">전체 주제</option>` + topicOptionsHtml(next);
+      topicSel.value = next;
+    }
     const cqTopic = document.getElementById("cqTopic");
     if (cqTopic) {
-      let cHtml = "";
-      groups.forEach((g) => {
-        cHtml += `<optgroup label="${g.label}">`;
-        D.topics.filter((t) => t.kind === g.kind).forEach((t) => {
-          cHtml += `<option value="${t.id}">${esc(t.name)}</option>`;
-        });
-        cHtml += `</optgroup>`;
-      });
-      cqTopic.innerHTML = cHtml;
-      cqTopic.value = "BG00";
-    }
-    const cqType = document.getElementById("cqType");
-    if (cqType) {
-      cqType.innerHTML = D.types.map((t) => `<option value="${t.id}">${t.id} ${esc(t.ko)}</option>`).join("");
-      cqType.value = "T01";
+      const prev = options.cqTopicValue !== undefined ? options.cqTopicValue : cqTopic.value;
+      const valid = !!prev && all.some((t) => t.id === prev);
+      const next = valid ? prev : "BG00";
+      cqTopic.innerHTML = topicOptionsHtml(next);
+      cqTopic.value = next;
     }
   }
 
@@ -1213,6 +1512,7 @@
         </div>`;
       }).join("");
     }
+    renderCustomTopicList();
   }
 
   /* ───── 돌발·롤플레이 ───── */
@@ -1568,7 +1868,7 @@
         return `<tr><td>${esc(w.w)}</td><td>${linked}</td><td>${esc(w.re)}</td></tr>`;
       }).join("") + `</tbody>`;
 
-    const topics = D.topics.filter((t) => t.kind === "topic" && t.id !== "BG00");
+    const topics = getAllTopics().filter((t) => t.kind === "topic" && t.id !== "BG00" && t.combo);
     document.getElementById("topicStatusSummary").innerHTML = topics.map((t, i) => {
       const combo = `C${pad(i + 1)}`;
       const cells = [1, 2, 3, 4].map((n) => {
@@ -2152,6 +2452,7 @@
   function renderAll() {
     renderHeader();
     renderMemoBoard();
+    populateTopicSelect();
     renderStart();
     renderTodayCard();
     renderCalendar();
@@ -2173,6 +2474,8 @@
     renderBackupInfo();
     renderTimer();
     syncVideoChecks();
+    renderCustomTopicList();
+    renderCustomTopicPreview();
   }
 
   function clickHandler(e) {
@@ -2180,7 +2483,7 @@
     if (tabBtn) { goTab(tabBtn.dataset.tab); return; }
     const memoEl = e.target.closest("[data-memo-view],[data-memo-filter],[data-memo-newtag],[data-mc-dir],[data-mc-edit],[data-mc-save],[data-mc-cancel],[data-mc-del],[data-mc-del-yes],[data-mc-del-no]");
     if (memoEl) { handleMemoClick(memoEl); return; }
-    const el = e.target.closest("[data-go-date],[data-jump-tab],[data-video-id],[data-jump-video],[data-practice],[data-combo],[data-note],[data-mock-start],[data-mock-open],[data-mock-review],[data-ref],[data-type-jump],[data-topic-jump],[data-act],[data-hint],[data-speak],[data-seqstatus],[data-seqnext],[data-err],[data-mkerr],[data-mock-diff],[data-ql],[data-qweak],[data-archive-download],[data-cq-edit],[data-cq-del],[data-cq-del-yes],[data-cq-del-no],[data-q-edit],[data-q-edit-cancel],[data-q-edit-save],[data-q-ov-reset],[data-q-del],[data-q-del-yes],[data-q-del-no],[data-q-restore]");
+    const el = e.target.closest("[data-go-date],[data-jump-tab],[data-video-id],[data-jump-video],[data-practice],[data-combo],[data-note],[data-mock-start],[data-mock-open],[data-mock-review],[data-ref],[data-type-jump],[data-topic-jump],[data-act],[data-hint],[data-speak],[data-seqstatus],[data-seqnext],[data-err],[data-mkerr],[data-mock-diff],[data-ql],[data-qweak],[data-archive-download],[data-cq-edit],[data-cq-del],[data-cq-del-yes],[data-cq-del-no],[data-ct-edit],[data-ct-del],[data-ct-del-yes],[data-ct-del-no],[data-q-edit],[data-q-edit-cancel],[data-q-edit-save],[data-q-ov-reset],[data-q-del],[data-q-del-yes],[data-q-del-no],[data-q-restore]");
     if (!el) return;
     const d = el.dataset;
 
@@ -2345,6 +2648,10 @@
       renderQuestions();
       return;
     }
+    if (d.ctEdit) { startCustomTopicEdit(d.ctEdit); return; }
+    if (d.ctDel) { requestCustomTopicDelete(d.ctDel); return; }
+    if (d.ctDelYes) { confirmCustomTopicDelete(d.ctDelYes); return; }
+    if (d.ctDelNo) { cancelCustomTopicDelete(d.ctDelNo); return; }
     if (d.qEdit) {
       const id = d.qEdit;
       deleteConfirmBuiltInId = null;
@@ -2478,6 +2785,7 @@
   function changeHandler(e) {
     const el = e.target;
     const d = el.dataset;
+    if (el.id === "ctKind") { renderCustomTopicPreview(); return; }
     if (d.task) {
       lsSet(K.taskDone(d.task), el.checked ? "1" : "");
       renderHeader(); renderCalendar(); renderTodayCard();
@@ -2557,6 +2865,7 @@
   function inputHandler(e) {
     const el = e.target;
     const d = el.dataset;
+    if (el.id === "ctName") { renderCustomTopicPreview(); return; }
     if (el.id === "memoNewInput") {
       const cnt = document.getElementById("memoNewCount");
       if (cnt) cnt.textContent = memoCharLen(el.value) + "자";
@@ -2823,6 +3132,7 @@
     } finally {
       suppressLocalTouch -= 1;
     }
+    populateTopicSelect();
     return n;
   }
 
@@ -3266,6 +3576,7 @@
       tracked.forEach((k) => { if (typeof obj[k] === "string") lsSet(k, obj[k]); });
       const legacyImported = MEMO_LEGACY_KEYS.some((k) => typeof obj[k] === "string" && obj[k].trim());
       if (legacyImported && obj[K.memoMigrated] !== "1") lsSet(K.memoMigrated, "");
+      populateTopicSelect();
       return { ok: true, message: `✅ v5 백업 ${tracked.length}개 항목을 불러왔습니다.` };
     }
     const v4keys = keys.filter((k) => k.indexOf("opic_") === 0);
@@ -3333,6 +3644,19 @@
     document.getElementById("btnCancelCustomQ").addEventListener("click", closeCustomQForm);
     document.getElementById("btnCancelCustomQTop").addEventListener("click", closeCustomQForm);
     document.getElementById("btnSaveCustomQ").addEventListener("click", saveCustomQForm);
+    const ctInitBox = document.getElementById("customTopicBox");
+    if (ctInitBox) ctInitBox.hidden = true;
+    resetCustomTopicForm();
+    const ctToggleBtn = document.getElementById("btnToggleCustomTopics");
+    if (ctToggleBtn) ctToggleBtn.addEventListener("click", () => {
+      const box = document.getElementById("customTopicBox");
+      if (!box) return;
+      if (!box.hidden) closeCustomTopicBox();
+      else openCustomTopicBox();
+    });
+    document.getElementById("btnCloseCustomTopics").addEventListener("click", closeCustomTopicBox);
+    document.getElementById("btnCancelCustomTopic").addEventListener("click", resetCustomTopicForm);
+    document.getElementById("btnSaveCustomTopic").addEventListener("click", saveCustomTopicForm);
     document.querySelectorAll("[data-quick]").forEach((b) => b.addEventListener("click", () => {
       const v = b.dataset.quick;
       quickMode = v === "today" ? "today" : "";

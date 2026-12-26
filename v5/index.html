@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>OPIc IL→AL 학습트래커 v5</title>
-  <link rel="stylesheet" href="style.css?v=20261226b">
+  <link rel="stylesheet" href="style.css?v=20261227a">
 </head>
 <body>
   <div class="app">
@@ -430,6 +430,7 @@
           <input type="text" id="qSearch" class="input" style="flex:1; min-width:140px;" placeholder="질문·ID·키워드 검색">
           <button type="button" class="btn primary sm" id="btnRandomQ">🎲 무작위 출제</button>
           <button type="button" class="btn sm" id="btnToggleAddQ">➕ 질문 추가</button>
+          <button type="button" class="btn sm" id="btnToggleCustomTopics">➕ 내 주제</button>
           <button type="button" class="btn sm" id="btnShowDeletedQ" style="display:none;">🗑️ 삭제한 질문 (0)</button>
         </div>
         <div id="customQFormBox" class="cq-form-box" style="display:none;">
@@ -465,6 +466,34 @@
               <button type="button" class="btn primary sm" id="btnSaveCustomQ">저장</button>
             </div>
           </div>
+        </div>
+        <div id="customTopicBox" class="cq-form-box ct-box" hidden>
+          <div class="card-title"><span id="ctFormTitle">➕ 새 주제 추가</span><button type="button" class="btn sm" id="btnCloseCustomTopics">닫기</button></div>
+          <div class="cq-form-grid">
+            <div class="cq-row-2">
+              <label class="cq-field">
+                <span>주제 이름 <em class="cq-req">*</em></span>
+                <input type="text" id="ctName" class="input full" placeholder="예: 은행, 병원, 명절">
+              </label>
+              <label class="cq-field">
+                <span>분류</span>
+                <select id="ctKind" class="input">
+                  <option value="topic">일반</option>
+                  <option value="surprise">돌발</option>
+                  <option value="role">롤플레이</option>
+                </select>
+              </label>
+            </div>
+            <p class="muted ct-preview" id="ctPreview">저장될 이름: </p>
+          </div>
+          <div class="cq-form-actions">
+            <span class="muted" id="ctMsg"></span>
+            <div>
+              <button type="button" class="btn sm" id="btnCancelCustomTopic" hidden>취소</button>
+              <button type="button" class="btn primary sm" id="btnSaveCustomTopic">추가</button>
+            </div>
+          </div>
+          <div id="ctList" class="ct-list"></div>
         </div>
         <div id="randomQBox" class="card" style="display:none; background: var(--surface-2);"></div>
         <div class="filter-row" id="quickFilters">
@@ -971,6 +1000,6 @@
 
   <script src="data.js?v=20261225d"></script>
   <script src="bank.js?v=20261225d"></script>
-  <script src="app.js?v=20261226b"></script>
+  <script src="app.js?v=20261227a"></script>
 </body>
 </html>
