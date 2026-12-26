@@ -2081,6 +2081,9 @@
     if (err.message === "NO_TOKEN") return "토큰이 없습니다. PAT를 입력하고 '연결 및 동기화'를 누르세요.";
     if (err.message === "NETWORK") return "네트워크에 연결할 수 없습니다. 연결 상태를 확인하세요.";
     if (err.message === "NO_GIST_ID") return "Gist ID를 확인할 수 없습니다.";
+    if (err.message === "GIST_READ_FAILED") return "Gist 동기화 파일의 내용을 받아오지 못했습니다. 기존 기록을 보호하기 위해 덮어쓰지 않았습니다. 잠시 후 다시 시도하세요.";
+    if (err.message === "GIST_PARSE_FAILED") return "Gist 동기화 파일을 해석하지 못했습니다(JSON 형식 오류). 기존 기록을 보호하기 위해 덮어쓰지 않았습니다.";
+    if (err.message === "GIST_EMPTY_BLOCKED") return "이 기기 기록이 0개라 Gist를 덮어쓰지 않았습니다.";
     if (err.status === 401) return "토큰이 유효하지 않습니다(401). 토큰을 다시 발급해 입력하세요.";
     if (err.status === 403) return "권한 또는 호출 한도 문제입니다(403). 토큰에 gist 권한이 있는지 확인하세요.";
     if (err.status === 404) return "Gist를 찾을 수 없습니다(404). Gist ID와 gist 권한을 확인하세요.";
@@ -2105,26 +2108,56 @@
     return ghApi("/gists/" + encodeURIComponent(id), { token: token });
   }
 
+  // 반환값: { status: "ok", payload } 또는 { status: "missing", payload: null }
+  // - GIST_FILE 이 gist.files 에 정말 없을 때만 "missing" 을 돌려준다.
+  // - 파일은 있는데 내용을 못 받았거나 JSON 해석에 실패하면 null 로 삼키지 않고 throw 한다.
+  //   (호출부가 이를 "파일 없음"으로 오해해 빈 데이터로 덮어쓰는 사고를 막는다.)
   async function readGistPayload(gist, token) {
-    if (!gist || !gist.files || !gist.files[GIST_FILE]) return null;
+    if (!gist || typeof gist !== "object" || !gist.files || typeof gist.files !== "object") {
+      throw new Error("GIST_READ_FAILED");
+    }
+    if (!Object.prototype.hasOwnProperty.call(gist.files, GIST_FILE) || !gist.files[GIST_FILE]) {
+      return { status: "missing", payload: null };
+    }
     const f = gist.files[GIST_FILE];
+    const auth = token || lsGet(K.gistToken, "");
     let content = f.content;
-    if (f.truncated && f.raw_url) {
+    if ((content === null || content === undefined || content === "" || f.truncated) && f.raw_url) {
+      let res = null;
       try {
-        const res = await fetch(f.raw_url, {
-          headers: { "Authorization": "Bearer " + (token || lsGet(K.gistToken, "")) },
+        res = await fetch(f.raw_url, {
+          headers: auth ? { "Authorization": "Bearer " + auth } : {},
           cache: "no-store"
         });
-        if (res.ok) content = await res.text();
-      } catch (_) {}
+      } catch (_) { res = null; }
+      if ((!res || !res.ok) && auth) {
+        // 일부 환경에서는 raw URL 에 Authorization 헤더가 거부될 수 있어 헤더 없이 한 번 더 시도한다.
+        try {
+          res = await fetch(f.raw_url, { cache: "no-store" });
+        } catch (_) { res = null; }
+      }
+      if (!res || !res.ok) {
+        const e = new Error("GIST_READ_FAILED");
+        if (res && res.status) e.status = res.status;
+        throw e;
+      }
+      try { content = await res.text(); } catch (_) { throw new Error("GIST_READ_FAILED"); }
+    } else if (f.truncated) {
+      throw new Error("GIST_READ_FAILED");
     }
-    if (!content) return null;
+    if (content === null || content === undefined) {
+      throw new Error("GIST_READ_FAILED");
+    }
+    let p;
     try {
-      const p = JSON.parse(content);
-      return (p && typeof p === "object") ? p : null;
+      p = JSON.parse(content);
     } catch (_) {
-      return null;
+      throw new Error("GIST_PARSE_FAILED");
     }
+    if (!p || typeof p !== "object" || Array.isArray(p) || !p.data || typeof p.data !== "object" || Array.isArray(p.data)) {
+      throw new Error("GIST_PARSE_FAILED");
+    }
+    return { status: "ok", payload: p };
   }
 
   async function createSyncGist(token) {
@@ -2141,14 +2174,23 @@
     });
   }
 
-  async function patchSyncGist(id, token) {
+  async function persistGistPayload(token, id, payload) {
     const files = {};
-    files[GIST_FILE] = { content: JSON.stringify(buildPayload(), null, 2) };
+    files[GIST_FILE] = { content: JSON.stringify(payload, null, 2) };
     return ghApi("/gists/" + encodeURIComponent(id), {
       token: token,
       method: "PATCH",
       body: { files: files }
     });
+  }
+
+  async function patchSyncGist(id, token) {
+    return persistGistPayload(token, id, buildPayload());
+  }
+
+  function payloadKeyCount(payload) {
+    if (!payload || !payload.data || typeof payload.data !== "object") return 0;
+    return Object.keys(payload.data).filter((k) => isSyncableKey(k)).length;
   }
 
   function applyRemotePayload(payload) {
@@ -2175,16 +2217,35 @@
     return n;
   }
 
-  async function reconcileWithGist(payload, id, token) {
-    if (!payload) {
+  async function reconcileWithGist(read, id, token) {
+    const status = read && read.status;
+    const payload = read && read.payload;
+    const localCount = trackedDataKeys().length;
+    if (status !== "ok" || !payload) {
+      // Gist에 GIST_FILE 이 정말 없는 경우만 여기 온다. (읽기·파싱 오류는 readGistPayload 가 throw)
+      if (localCount === 0) {
+        setLastSync(lsGet(K.gistLastSync, ""));
+        return "Gist에 v5 동기화 파일이 없고 이 기기에도 기록이 없어 덮어쓰지 않았습니다.";
+      }
       await patchSyncGist(id, token);
       setLastSync(new Date().toISOString());
-      return "Gist에 동기화 파일을 만들고 기록을 올렸습니다.";
+      return "Gist에 동기화 파일을 만들고 이 기기의 " + localCount + "개 기록을 올렸습니다.";
     }
-    const localCount = trackedDataKeys().length;
+    const remoteCount = payloadKeyCount(payload);
+    // 이 기기가 빈 상태(0개)일 때는 Gist를 절대 덮어쓰지 않는다. Gist에 기록이 있으면 그대로 불러온다.
+    if (localCount === 0) {
+      if (remoteCount === 0) {
+        setLastSync(payload.syncedAt || lsGet(K.gistLastSync, ""));
+        return "연결됨 · Gist와 이 기기 모두 저장된 기록이 없습니다.";
+      }
+      const n = applyRemotePayload(payload);
+      renderAll();
+      setLastSync(payload.syncedAt || new Date().toISOString());
+      return "이 기기는 비어 있어 Gist에서 " + n + "개 항목을 불러왔습니다.";
+    }
     const rTime = timeVal(payload.lastLocalUpdate || payload.syncedAt);
     const lTime = timeVal(lsGet(K.lastLocal, ""));
-    if (localCount === 0 || rTime > lTime + 1000) {
+    if (rTime > lTime + 1000) {
       const n = applyRemotePayload(payload);
       renderAll();
       setLastSync(payload.syncedAt || new Date().toISOString());
@@ -2219,17 +2280,17 @@
       box.classList.toggle("is-err", kind === "err");
     }
     if (statePill) {
-      statePill.textContent = kind === "busy" ? "동기화 중" : kind === "ok" ? "연결됨" : kind === "err" ? "오류" : "미연결";
+      statePill.textContent = kind === "busy" ? "동기화 중" : (kind === "ok" || kind === "warn") ? "연결됨" : kind === "err" ? "오류" : "미연결";
     }
     if (pill) {
       pill.classList.remove("is-ok", "is-busy", "is-err");
       if (kind === "busy") pill.classList.add("is-busy");
-      else if (kind === "ok") pill.classList.add("is-ok");
+      else if (kind === "ok" || kind === "warn") pill.classList.add("is-ok");
       else if (kind === "err") pill.classList.add("is-err");
     }
     if (pillText) {
       if (kind === "busy") pillText.textContent = "☁️ 동기화 중…";
-      else if (kind === "ok") pillText.textContent = "☁️ Gist 연결됨";
+      else if (kind === "ok" || kind === "warn") pillText.textContent = "☁️ Gist 연결됨";
       else if (kind === "err") pillText.textContent = "⚠️ Gist 오류 · 눌러 확인";
       else pillText.textContent = "☁️ Gist 미연결";
     }
@@ -2285,10 +2346,16 @@
       if (typedId) {
         gist = await getGist(typedId, token);
       } else {
-        gist = await findGistWithSyncFile(token);
-        if (!gist) {
+        const found = await findGistWithSyncFile(token);
+        if (!found) {
           gist = await createSyncGist(token);
           created = true;
+        } else {
+          if (!found.id) throw new Error("NO_GIST_ID");
+          // GET /gists 목록 응답은 각 파일의 content 를 빼고 준다.
+          // 목록 객체를 그대로 읽으면 내용이 없는 것처럼 보여 빈 데이터로 덮어쓰게 되므로,
+          // 반드시 단건 조회(GET /gists/{id})로 실제 파일 내용을 받아온다.
+          gist = await getGist(found.id, token);
         }
       }
       const id = (gist && gist.id) ? gist.id : typedId;
@@ -2307,8 +2374,8 @@
         setLastSync(new Date().toISOString());
         setGistStatus("ok", "새 비공개 Gist를 만들고 현재 v5 기록을 올렸습니다.");
       } else {
-        const payload = await readGistPayload(gist, token);
-        const message = await reconcileWithGist(payload, id, token);
+        const read = await readGistPayload(gist, token);
+        const message = await reconcileWithGist(read, id, token);
         setGistStatus("ok", message);
       }
       renderGistUI();
@@ -2328,10 +2395,23 @@
     if (!silent) setGistStatus("busy", "불러오는 중…");
     try {
       const gist = await getGist(id, token);
-      const payload = await readGistPayload(gist, token);
-      if (!payload) {
+      const read = await readGistPayload(gist, token);
+      if (read.status !== "ok") {
         setGistStatus("err", "Gist에 동기화 파일이 없습니다. '지금 저장'을 누르면 새로 만듭니다.");
         return;
+      }
+      const payload = read.payload;
+      const localCount = trackedDataKeys().length;
+      const remoteCount = payloadKeyCount(payload);
+      if (remoteCount === 0 && localCount > 0) {
+        if (silent) return;
+        const ok = window.confirm(
+          "Gist에 저장된 기록이 0개입니다. 지금 불러오면 이 기기의 " + localCount + "개 기록이 모두 지워집니다.\n\n계속 불러올까요?"
+        );
+        if (!ok) {
+          setGistStatus("ok", "불러오기를 취소했습니다. 이 기기 기록 " + localCount + "개는 그대로입니다.");
+          return;
+        }
       }
       const n = applyRemotePayload(payload);
       renderAll();
@@ -2349,9 +2429,33 @@
     const id = lsGet(K.gistId, "");
     if (!token || !id) { if (!background) setGistStatus("err", "먼저 토큰으로 연결하세요."); return; }
     if (gistBusy) { gistPushQueued = true; return; }
+    const localCount = trackedDataKeys().length;
+    // 자동 저장은 이 기기 기록이 0개일 때 기존 Gist를 절대 덮어쓰지 않는다.
+    if (background && localCount === 0) {
+      setGistStatus("warn", "이 기기 기록이 0개라 자동 저장을 건너뛰었습니다. (Gist 기록 보호)");
+      return;
+    }
     gistBusy = true;
     if (!background) setGistStatus("busy", "저장 중…");
     try {
+      if (localCount === 0) {
+        // 수동 '지금 저장': 원격 상태를 먼저 확인하고, 원격에 기록이 있으면 확인 후에만 0개로 덮어쓴다.
+        setGistStatus("busy", "Gist 상태 확인 중…");
+        const gist = await getGist(id, token);
+        const read = await readGistPayload(gist, token);
+        const remoteCount = read.status === "ok" ? payloadKeyCount(read.payload) : 0;
+        if (remoteCount > 0) {
+          const ok = window.confirm(
+            "이 기기 기록이 0개입니다. Gist에 저장된 기존 " + remoteCount + "개 기록도 모두 비울까요?\n\n" +
+            "확인을 누르면 Gist 기록이 0개로 비워지고, 취소하면 아무것도 바꾸지 않습니다."
+          );
+          if (!ok) {
+            setGistStatus("ok", "저장을 취소했습니다. Gist에는 기존 " + remoteCount + "개 기록이 그대로 있습니다.");
+            return;
+          }
+        }
+        setGistStatus("busy", "저장 중…");
+      }
       await patchSyncGist(id, token);
       setLastSync(new Date().toISOString());
       setGistStatus("ok", background ? "자동 저장 완료" : "Gist에 저장했습니다.");
@@ -2424,8 +2528,8 @@
     setGistStatus("busy", "Gist 확인 중…");
     try {
       const gist = await getGist(id, token);
-      const payload = await readGistPayload(gist, token);
-      const message = await reconcileWithGist(payload, id, token);
+      const read = await readGistPayload(gist, token);
+      const message = await reconcileWithGist(read, id, token);
       setGistStatus("ok", message);
     } catch (err) {
       setGistStatus("err", describeGistError(err));
@@ -2742,11 +2846,46 @@
     const resetBox = document.getElementById("resetConfirmBox");
     document.getElementById("btnResetAsk").addEventListener("click", () => { resetBox.style.display = "block"; });
     document.getElementById("btnResetCancel").addEventListener("click", () => { resetBox.style.display = "none"; });
-    document.getElementById("btnResetConfirm").addEventListener("click", () => {
+    document.getElementById("btnResetConfirm").addEventListener("click", async () => {
+      const token = lsGet(K.gistToken, "");
+      const gistId = lsGet(K.gistId, "");
+      const connected = !!(token && gistId);
+      let clearRemote = false;
+      if (connected) {
+        clearRemote = window.confirm(
+          "이 기기의 기록을 모두 초기화합니다.\n\n" +
+          "연결된 Gist에도 저장된 기록이 있습니다.\n" +
+          "Gist에 있는 기록도 함께 0개로 비울까요?\n\n" +
+          "[확인] 이 기기 + Gist 모두 비움 · [취소] 이 기기만 비우고 Gist 기록은 그대로 둠(연결 해제)"
+        );
+      }
+      if (gistPushTimer) { clearTimeout(gistPushTimer); gistPushTimer = null; }
+      gistPushQueued = false;
+      let remoteMsg = "";
+      if (connected && clearRemote) {
+        try {
+          const nowIso = new Date().toISOString();
+          await persistGistPayload(token, gistId, {
+            app: "opic-al-v5",
+            file: GIST_FILE,
+            syncedAt: nowIso,
+            lastLocalUpdate: nowIso,
+            keyCount: 0,
+            data: {}
+          });
+          remoteMsg = "Gist 기록도 0개로 비웠습니다.";
+        } catch (err) {
+          remoteMsg = "Gist 비우기에 실패했습니다: " + describeGistError(err) + " Gist 기록은 그대로 남아 있습니다.";
+        }
+      } else if (connected) {
+        remoteMsg = "Gist 기록은 그대로 남아 있습니다. 다시 불러오려면 토큰으로 연결하세요.";
+      }
       const keys = allTrackedKeys();
       keys.forEach((k) => { try { localStorage.removeItem(k); } catch (_) {} });
       resetBox.style.display = "none";
-      document.getElementById("backupMsg").textContent = `${keys.length}개 항목을 초기화했습니다. archivedV4를 포함해 되돌릴 수 없습니다.`;
+      document.getElementById("backupMsg").textContent = `${keys.length}개 항목을 초기화했습니다. archivedV4를 포함해 되돌릴 수 없습니다.` + (remoteMsg ? " " + remoteMsg : "");
+      setGistStatus("idle", remoteMsg || "초기화했습니다.");
+      renderGistUI();
       renderAll();
     });
   }
