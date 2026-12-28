@@ -450,11 +450,42 @@ textarea.full {
   min-height: 70px;
   resize: vertical;
 }
+/* 답변 메모: 기본 최소 50px(약 2줄) + 내용에 따라 자동 확장, 내부 스크롤 없음 */
 textarea.full[data-qmemo] {
-  min-height: 148px;
-  height: 148px;
+  min-height: 50px;
+  height: auto;
   line-height: 1.55;
+  overflow-y: hidden;
+  resize: none;
+  display: block;
 }
+textarea.full[data-qmemo][hidden],
+.qmemo-wrap [hidden] { display: none !important; }
+.qmemo-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.qmemo-wrap.seq-qmemo-wrap { margin-top: 8px; }
+.qmemo-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+.qmemo-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.qmemo-count { font-weight: 500; }
+.qmemo-toggle { flex-shrink: 0; }
 
 /* Buttons */
 .btn {

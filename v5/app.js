@@ -208,6 +208,8 @@
   let editingMemoId = null;
   let memoDeleteConfirmId = null;
   let memoNewTag = MEMO_TAGS[0];
+  // 답변 메모 접기/펼치기 상태 (기기·세션 기록 없이 메모리에서만 유지)
+  const collapsedMemos = new Set();
 
   function getStatus(qid) {
     const raw = parseInt(lsGet(K.qStatus(qid), "0"), 10);
@@ -847,6 +849,8 @@
     });
     const active = document.querySelector(".tab-btn.active");
     if (active) active.scrollIntoView({ behavior: "auto", inline: "center", block: "nearest" });
+    const panel = document.getElementById(`panel_${activeTab}`);
+    if (panel) autoResizeAllMemos(panel);
   }
 
   /* ───── 시작 ───── */
@@ -1221,6 +1225,76 @@
     document.getElementById("seqCard").scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
+  /* ───── 답변 메모 자동 높이 · 답변만 접기/펼치기 ───── */
+  const QMEMO_MIN_H = 50;
+  function memoCountLabel(v) {
+    const s = String(v === null || v === undefined ? "" : v);
+    return s ? ` · ${memoCharLen(s)}자` : "";
+  }
+  function autoResizeMemo(el) {
+    if (!el || el.hidden) return;
+    if (!el.style) return;
+    el.style.height = "auto";
+    const h = Math.max(QMEMO_MIN_H, el.scrollHeight || 0);
+    el.style.height = h + "px";
+  }
+  function autoResizeAllMemos(root) {
+    const scope = root || document;
+    if (!scope || typeof scope.querySelectorAll !== "function") return;
+    const list = scope.querySelectorAll("textarea[data-qmemo]");
+    if (!list) return;
+    for (let i = 0; i < list.length; i++) {
+      const ta = list[i];
+      if (ta && !ta.hidden) autoResizeMemo(ta);
+    }
+  }
+  function updateQmemoCounts(qid, val) {
+    const label = memoCountLabel(val);
+    ["q", "seq"].forEach((scope) => {
+      const c = document.getElementById(`qmemo_count_${scope}_${qid}`);
+      if (c) c.textContent = label;
+    });
+  }
+  function applyMemoFoldDom(qid) {
+    const folded = collapsedMemos.has(qid);
+    if (typeof document.querySelectorAll !== "function") return;
+    const sel = (typeof CSS !== "undefined" && CSS && typeof CSS.escape === "function") ? CSS.escape(qid) : qid;
+    const tas = document.querySelectorAll(`textarea[data-qmemo="${sel}"]`);
+    if (tas) {
+      for (let i = 0; i < tas.length; i++) {
+        const ta = tas[i];
+        if (!ta) continue;
+        ta.hidden = folded;
+        if (!folded) autoResizeMemo(ta);
+      }
+    }
+    const btns = document.querySelectorAll(`[data-qmemo-toggle="${sel}"]`);
+    if (btns) {
+      for (let i = 0; i < btns.length; i++) {
+        const b = btns[i];
+        if (!b) continue;
+        b.textContent = folded ? "펼치기" : "접기";
+        if (typeof b.setAttribute === "function") b.setAttribute("aria-expanded", folded ? "false" : "true");
+      }
+    }
+  }
+  function qmemoBlockHtml(q, opts) {
+    const o = opts || {};
+    const scope = o.scope || "q";
+    const label = o.label || "내 답변";
+    const placeholder = o.placeholder || "";
+    const cls = o.cls ? ` ${o.cls}` : "";
+    const folded = collapsedMemos.has(q.id);
+    const val = lsGet(K.qMemo(q.id), "");
+    return `<div class="qmemo-wrap${cls}" data-qmemo-wrap="${esc(q.id)}">
+        <div class="qmemo-head">
+          <span class="qmemo-label">${esc(label)}<span class="qmemo-count" id="qmemo_count_${scope}_${esc(q.id)}">${esc(memoCountLabel(val))}</span></span>
+          <button type="button" class="btn sm qmemo-toggle" data-qmemo-toggle="${esc(q.id)}" aria-expanded="${folded ? "false" : "true"}">${folded ? "펼치기" : "접기"}</button>
+        </div>
+        <textarea class="input full" placeholder="${esc(placeholder)}" data-qmemo="${esc(q.id)}" data-qmemo-scope="${scope}"${folded ? " hidden" : ""}>${esc(val)}</textarea>
+      </div>`;
+  }
+
   function renderSequence() {
     const box = document.getElementById("seqBox");
     if (!seq) { box.innerHTML = ""; return; }
@@ -1251,11 +1325,12 @@
         <button type="button" class="btn ${st >= 3 ? "primary" : ""} sm" data-seqstatus="3" data-q="${q.id}">변형 확인</button>
         <button type="button" class="btn sm" data-seqnext="1">${seq.idx === seq.ids.length - 1 ? "완료" : "다음 질문 →"}</button>
       </div>
-      <textarea class="input full" style="margin-top:8px;" placeholder="교정 메모 (원래 표현 → 교정 표현)" data-qmemo="${q.id}">${esc(lsGet(K.qMemo(q.id), ""))}</textarea>
+      ${qmemoBlockHtml(q, { scope: "seq", label: "교정 메모", placeholder: "교정 메모 (원래 표현 → 교정 표현)", cls: "seq-qmemo-wrap" })}
       ${analysisBox(q.id)}
     `;
     const hb = document.getElementById("seqHint");
     if (hb) hb.hidden = true;
+    autoResizeAllMemos(box);
   }
 
   /* ───── 질문 은행 ───── */
@@ -1410,7 +1485,7 @@
             <select class="input" data-qstatus="${q.id}">
               ${D.typeStatus.map((s, i) => `<option value="${i}" ${st === i ? "selected" : ""}>${i} · ${esc(s)}</option>`).join("")}
             </select>
-            <textarea class="input full" placeholder="내 경험 키워드 · 교정 문장 메모" data-qmemo="${q.id}">${esc(lsGet(K.qMemo(q.id), ""))}</textarea>
+            ${qmemoBlockHtml(q, { scope: "q", label: "내 답변", placeholder: "내 경험 키워드 · 교정 문장 메모" })}
             <details class="err-box">
               <summary>오류 태그 ${errs.length ? `(${errs.length})` : ""}</summary>
               <div class="err-chips">
@@ -1454,6 +1529,7 @@
     const cnt = document.getElementById("qCountPill");
     if (cnt) cnt.textContent = `${poolLabel} · 현재 ${items.length}문항`;
     list.innerHTML = shown.map(questionCard).join("") || `<p class="muted">${showDeletedQ ? "삭제한 질문이 없습니다." : qPool === "custom" && !customLen ? "아직 추가한 질문이 없습니다. 위 '➕ 질문 추가' 버튼으로 첫 질문을 등록해 보세요." : quickMode === "today" ? "오늘 날짜에 배정된 연습 질문이 없습니다. 일정에서 오늘 과제를 확인하세요." : (document.getElementById("qStatusFilter").value === "미숙" ? "미숙으로 표시한 문항이 없습니다. 질문 카드의 '☆ 미숙 표시'를 눌러 모오세요." : "조건에 맞는 질문이 없습니다.")}</p>`;
+    autoResizeAllMemos(list);
     const more = document.getElementById("btnMoreQ");
     more.style.display = items.length > qShown ? "inline-flex" : "none";
     more.textContent = `더 보기 (${qShown} / ${items.length})`;
@@ -2483,9 +2559,17 @@
     if (tabBtn) { goTab(tabBtn.dataset.tab); return; }
     const memoEl = e.target.closest("[data-memo-view],[data-memo-filter],[data-memo-newtag],[data-mc-dir],[data-mc-edit],[data-mc-save],[data-mc-cancel],[data-mc-del],[data-mc-del-yes],[data-mc-del-no]");
     if (memoEl) { handleMemoClick(memoEl); return; }
-    const el = e.target.closest("[data-go-date],[data-jump-tab],[data-video-id],[data-jump-video],[data-practice],[data-combo],[data-note],[data-mock-start],[data-mock-open],[data-mock-review],[data-ref],[data-type-jump],[data-topic-jump],[data-act],[data-hint],[data-speak],[data-seqstatus],[data-seqnext],[data-err],[data-mkerr],[data-mock-diff],[data-ql],[data-qweak],[data-archive-download],[data-cq-edit],[data-cq-del],[data-cq-del-yes],[data-cq-del-no],[data-ct-edit],[data-ct-del],[data-ct-del-yes],[data-ct-del-no],[data-q-edit],[data-q-edit-cancel],[data-q-edit-save],[data-q-ov-reset],[data-q-del],[data-q-del-yes],[data-q-del-no],[data-q-restore]");
+    const el = e.target.closest("[data-go-date],[data-jump-tab],[data-video-id],[data-jump-video],[data-practice],[data-combo],[data-note],[data-mock-start],[data-mock-open],[data-mock-review],[data-ref],[data-type-jump],[data-topic-jump],[data-act],[data-hint],[data-speak],[data-seqstatus],[data-seqnext],[data-err],[data-mkerr],[data-mock-diff],[data-ql],[data-qweak],[data-archive-download],[data-cq-edit],[data-cq-del],[data-cq-del-yes],[data-cq-del-no],[data-ct-edit],[data-ct-del],[data-ct-del-yes],[data-ct-del-no],[data-q-edit],[data-q-edit-cancel],[data-q-edit-save],[data-q-ov-reset],[data-q-del],[data-q-del-yes],[data-q-del-no],[data-q-restore],[data-qmemo-toggle]");
     if (!el) return;
     const d = el.dataset;
+
+    if (d.qmemoToggle) {
+      const qid = d.qmemoToggle;
+      if (collapsedMemos.has(qid)) collapsedMemos.delete(qid);
+      else collapsedMemos.add(qid);
+      applyMemoFoldDom(qid);
+      return;
+    }
 
     if (d.goDate) {
       selectedDate = d.goDate;
@@ -2595,6 +2679,7 @@
         if (freshQ) {
           fresh.innerHTML = questionCard(freshQ);
           card.replaceWith(fresh.firstElementChild);
+          autoResizeAllMemos(fresh.firstElementChild);
         }
       }
       renderWeakness();
@@ -2771,6 +2856,7 @@
       if (freshQ) {
         fresh.innerHTML = questionCard(freshQ);
         card.replaceWith(fresh.firstElementChild);
+        autoResizeAllMemos(fresh.firstElementChild);
       }
     }
     renderWeakness();
@@ -2889,7 +2975,12 @@
     }
     if (d.memoTask) { lsSet(K.taskMemo(d.memoTask), el.value); return; }
     if (d.svMemo) { lsSet(K.surveyMemo(d.svMemo), el.value); return; }
-    if (d.qmemo) { lsSet(K.qMemo(d.qmemo), el.value); return; }
+    if (d.qmemo) {
+      lsSet(K.qMemo(d.qmemo), el.value);
+      autoResizeMemo(el);
+      updateQmemoCounts(d.qmemo, el.value);
+      return;
+    }
     if (d.noteMemo) { lsSet(K.note(d.noteMemo), el.value); return; }
     if (d.exfield) {
       const key = K.mockLog(d.ex);
@@ -3825,6 +3916,19 @@
         e.preventDefault();
       }
     }, { passive: false });
+  }
+
+  let qmemoResizeTimer = null;
+  function handleWindowResize() {
+    if (qmemoResizeTimer) clearTimeout(qmemoResizeTimer);
+    qmemoResizeTimer = setTimeout(() => {
+      qmemoResizeTimer = null;
+      const panel = document.getElementById(`panel_${activeTab}`);
+      autoResizeAllMemos(panel || document);
+    }, 120);
+  }
+  if (typeof window !== "undefined" && window && typeof window.addEventListener === "function") {
+    window.addEventListener("resize", handleWindowResize);
   }
 
   document.addEventListener("click", clickHandler);
