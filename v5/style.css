@@ -1270,6 +1270,34 @@ textarea.full[data-qmemo][hidden],
   word-break: break-word;
   overflow-wrap: anywhere;
 }
+.memo-card-foldable .memo-card-text { cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.memo-card-foldable .memo-card-text:active { opacity: 0.72; }
+.memo-card-text-clamp {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  overflow: hidden;
+  max-height: calc(1.6em * 3);
+}
+.memo-card-text-open { display: block; }
+.memo-card-toggle {
+  align-self: flex-start;
+  margin: -6px 0 0;
+  padding: 6px 8px;
+  min-height: 36px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--accent);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.memo-card-toggle:active { background: var(--accent-soft); }
 .memo-card-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-top: auto; }
 .memo-card-count { font-size: 12px; }
 .memo-card-actions { display: inline-flex; gap: 6px; }
@@ -1301,7 +1329,8 @@ textarea.full[data-qmemo][hidden],
 .memo-single-card .memo-card { padding: 18px; background: var(--surface); box-shadow: var(--shadow); border-radius: var(--radius); }
 .memo-single-card .memo-card-text { font-size: 16px; line-height: 1.7; min-height: 120px; }
 .memo-single-hint { margin: 0; font-size: 12px; }
-.memo-edit-input { min-height: 96px; line-height: 1.55; font-size: 14px; width: 100%; resize: vertical; }
+/* 메모 카드 수정창: 최소 96px + 내용에 따라 자동 확장(스크립트가 높이 계산), 내부 스크롤·수동 리사이즈 없음 */
+textarea.memo-edit-input { min-height: 96px; line-height: 1.55; font-size: 14px; width: 100%; overflow-y: hidden; resize: none; display: block; }
 .memo-edit-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .memo-edit-tag { min-width: 96px; padding: 6px 8px; font-size: 12.5px; }
 .memo-edit-msg { margin: 0; font-size: 12px; color: var(--danger); min-height: 0; }
